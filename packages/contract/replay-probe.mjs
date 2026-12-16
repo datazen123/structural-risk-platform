@@ -5,15 +5,17 @@
 // the unmodified Tap, replays the Tap's stream into a fresh sim, and compares
 // state bit-for-bit every tick. Two recording disciplines are measured:
 //
-//   live  - what apps/game/src/main.js does today: the sim steps on the raw
-//           analogue input, the Tap records a 5-bit quantised copy.
-//   qfirst - the input is quantised first and the sim steps on exactly what is
-//           recorded.
+//   live    - what apps/game/src/main.js did before 2026-12-16: the sim steps
+//             on the raw analogue input, the Tap records a 5-bit quantised copy.
+//   qfirst  - the input is quantised first and the sim steps on exactly what
+//             is recorded (this file's own quantiser).
+//   shipped - the clients' actual per-tick path, tele.js recordStep(), which
+//             both apps/game and apps/game3d call since 2026-12-16.
 //
 //   node packages/contract/replay-probe.mjs
 import { Level } from '../../apps/game/src/level.js';
 import { Sim } from '../../apps/game/src/sim.js';
-import { Tap } from '../../apps/game/src/tele.js';
+import { Tap, recordStep } from '../../apps/game/src/tele.js';
 import { mulberry32 } from '../../apps/game/src/rng.js';
 
 const Q = 15;
@@ -61,8 +63,9 @@ export function probe(seed, ticks, mode) {
   const sim = new Sim(new Level(seed)), tap = new Tap(seed), live = [];
   for (const raw of synthInput(seed, ticks)) {
     if (sim.over) break;
-    const u = mode === 'qfirst' ? deq(raw) : raw;
-    tap.push(u); sim.step(u); live.push(stateDigest(sim));
+    if (mode === 'shipped') recordStep(sim, tap, raw);
+    else { const u = mode === 'qfirst' ? deq(raw) : raw; tap.push(u); sim.step(u); }
+    live.push(stateDigest(sim));
   }
   const rp = replay(seed, tap.runs);
   let first = -1;
@@ -78,7 +81,7 @@ export function probe(seed, ticks, mode) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const seeds = Array.from({ length: 20 }, (_, i) => (i + 1) * 7919);
-  for (const mode of ['live', 'qfirst']) {
+  for (const mode of ['live', 'qfirst', 'shipped']) {
     const rs = seeds.map((s) => probe(s, 60 * 180, mode));
     const div = rs.filter((r) => r.firstDivergentTick >= 0);
     const errs = rs.map((r) => r.endPosError).sort((a, b) => a - b);

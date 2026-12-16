@@ -86,3 +86,16 @@ engine approximate differently. The probe prints a golden digest
 (`3b3860d5`, seed 7919, qfirst, V8); it must be reproduced on Android WebView
 and iOS Safari before fixed-point vs pinned-float can be decided. Not tested here:
 only Chromium is available in this environment.
+
+### Fix applied — 2026-12-16 (status unchanged: proposed)
+
+Both shipped clients now call `recordStep()` in `apps/game/src/tele.js`, which
+quantises the stick input, records it, then steps the sim on the quantised
+value. The probe's third mode, `shipped`, runs that exact function: **0/20 runs
+diverge**, end-position error 0, digests identical to `qfirst` tick for tick.
+`packages/contract/test/replay.test.mjs` now tests the shipped path (the former
+`test.todo`) and statically checks that `main.js` and `main3d.js` never call
+`sim.step` or `tap.push` outside `recordStep`.
+
+Runs recorded by builds before this fix remain unreplayable. R5 is still a
+proposal until S02 freezes the contract; cross-engine determinism is still open.

@@ -1,12 +1,14 @@
 // Bootstrap and the fixed-step loop.
 // Rendering runs at whatever the device manages; the sim always advances in
 // fixed DT increments, so the physics and the telemetry are frame-rate
-// independent and the run replays exactly from its input stream (ADR-002).
+// independent. Because the sim steps on the quantised input the Tap records,
+// the run replays exactly from its input stream on the same JS engine
+// (ADR-002; cross-engine replay is not yet verified - see S02a in HANDOFF).
 import { Level } from './level.js';
 import { Sim, DT } from './sim.js';
 import { Input } from './input.js';
 import { View } from './render.js';
-import { Tap } from './tele.js';
+import { Tap, recordStep } from './tele.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -63,9 +65,9 @@ function loop(now) {
     acc += dt;
     let steps = 0;
     while (acc >= DT && steps < 8) {
-      const u = input.read();
-      tap.push(u);
-      sim.step(u);
+      // Quantise first and step on exactly what is recorded (R5), so the
+      // input stream reproduces the run.
+      recordStep(sim, tap, input.read());
       view.reveal(L, sim);
       acc -= DT; steps++;
       if (sim.over) { running = false; finish(); break; }
