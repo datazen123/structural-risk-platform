@@ -13,6 +13,14 @@ echo "== Brace logic, scoring, flow, triage, telemetry replay =="
 node --test apps/brace/test/logic.test.mjs
 
 echo
+echo "== Brace HD: world-coherence lint (R-P029-7, ADR-011; a release gate) =="
+node tools/worldlint/cli.mjs
+
+echo
+echo "== Brace HD: composer, kit, linter mutation tests, daily seed, replay parity =="
+node --test apps/brace-hd/test/unit.test.mjs
+
+echo
 echo "== replay fidelity (ADR-002, R5: shipped path must replay bit-exactly) =="
 node --test packages/contract/test/replay.test.mjs
 
@@ -81,7 +89,7 @@ echo "== layout invariants =="
 python3 - <<'PYCHK'
 import re, sys
 bad = False
-for page in ('apps/game/index.html', 'apps/game3d/index.html', 'apps/brace/index.html'):
+for page in ('apps/game/index.html', 'apps/game3d/index.html', 'apps/brace/index.html', 'apps/brace-hd/index.html'):
     css = open(page).read()
     css = css[css.index('<style>'):css.index('</style>')]
     css = re.sub(r'/\*.*?\*/', '', css, flags=re.S)    # comments are not rules
@@ -103,6 +111,14 @@ if node -e "try{require('playwright')}catch{require(require('child_process').exe
   echo
   echo "== browser tests (Brace: every stage by touch, skins, pause, offline, single-file bundle) =="
   node --test apps/brace/test/browser.test.mjs
+  echo
+  echo "== Brace HD: builds, sizes, browser tests (every stage by touch, parity with the MVP sim, single file offline) =="
+  if [ -d apps/brace-hd/node_modules ]; then
+    (cd apps/brace-hd && npm run --silent build && npm run --silent build:single)
+    node --test apps/brace-hd/test/browser.test.mjs
+  else
+    echo "   SKIPPED: run 'npm ci' in apps/brace-hd to build and test the HD tier."
+  fi
 else
   echo "   SKIPPED: playwright not installed. Install it to run apps/game3d/test/."
 fi
