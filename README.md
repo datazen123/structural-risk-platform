@@ -12,14 +12,19 @@ to, and to pair that with a second, smaller effort: measuring how people actuall
 search a collapsed building, so the robots that will do it have something to
 learn from.
 
-> **Status: research and early prototype. Nothing here is deployed.**
+> **Status: research and early prototype.** The only deployed piece is a
+> playable game prototype. Whether skill shown in it transfers to piloting a
+> real drone is **unproven**; that is the research question, not a premise.
+> The building interiors in the game are **simulated**: our research found no
+> open dataset of real post-collapse interiors (`research/R1-regions.md` §3.1).
 > 1 of 18 links in the two chains below is demonstrated end-to-end. We would
 > rather you learn that from a status board than discover it in a meeting.
 
 | | |
 |---|---|
+| **Play it (3D prototype)** | https://rubble-run.pages.dev |
 | **Live status board** | https://claude.ai/code/artifact/20e77c3e-b873-4c65-9ee4-54bab0d18742 |
-| **Playable prototype** | https://claude.ai/code/artifact/e8c9dc11-43e6-47d9-9c4c-d530d7bfc020 |
+| **2D prototype (earlier build)** | https://claude.ai/code/artifact/e8c9dc11-43e6-47d9-9c4c-d530d7bfc020 |
 
 ---
 
@@ -37,12 +42,21 @@ left marked as unverified:
 - Start with `research/00-summary.md` and `research/V0-summary.md`. Each ends
   with a list of everything the findings **contradicted** in our own documents.
 
-**A working prototype** — `apps/game/`. A drone search game, 15 KB gzipped,
-zero dependencies, no build step, offline after first load. It runs on cheap
-Android hardware because the people we most want playing it are on cheap Android
-hardware.
+**A working prototype, in two renderers over one shared simulation.**
+`apps/game3d/` is the 3D client deployed at https://rubble-run.pages.dev (Canvas
+2D perspective projection, no WebGL; ADR-008). `apps/game/` is the original
+top-down 2D client, which also holds the shared sim, level generator, input and
+telemetry code. Zero dependencies, no compile step, offline after first load.
+Measured 2026-12-16 by `scripts/test.sh`: 3D single-file bundle 18.6 KB gzipped,
+2D 16.3 KB; a first visit to the deployed 3D site fetches about 56 KB gzipped
+including icons. It is built for cheap Android hardware because the people we
+most want playing it are on cheap Android hardware, but it has **not yet been
+measured on real low-end devices** — figures so far are desktop emulation.
 
-**A decision record** — `docs/decisions/`. Seven ADRs, each with the
+Runs stay on the player's device: the game records its input stream locally
+and uploads nothing. There is no upload path yet.
+
+**A decision record** — `docs/decisions/`. Nine ADRs (three still proposed), each with the
 alternatives that were rejected and why. Several were overturned by research;
 those are amended in place rather than quietly deleted.
 
@@ -134,18 +148,43 @@ Open an issue, or use the contact form on the status board.
 | `docs/decisions/` | ADRs — the record of *why*, including rejected alternatives |
 | `research/` | Both research programmes, sourced, `[UNVERIFIED]` marked |
 | `sessions/` | Work decomposition, and `HANDOFF.md` — the running log |
-| `apps/game/` | The playable prototype |
+| `apps/game3d/` | The 3D client (deployed) |
+| `apps/game/` | The 2D client, and the shared sim, level, input and telemetry modules |
+| `packages/contract/` | Replay-fidelity probe and tests for the telemetry contract |
 | `requirements/` | Requirement IDs that decisions cite back to |
 | `sources/` | Source material this project was built from |
 
 ## Running the prototype
 
 ```bash
-cd apps/game && python3 -m http.server 8799   #  →  http://localhost:8799/
+cd apps && python3 -m http.server 8799
+#  3D → http://localhost:8799/game3d/     2D → http://localhost:8799/game/
 ```
 
-No install, no build step, no dependencies. `scripts/bundle-game.py` produces
-the single-file version that is published as an artifact.
+Serve `apps/`, not `apps/game3d/`: the 3D client imports the shared sim from
+`../game/src/`. No install, no compile step, no dependencies.
+`scripts/bundle-game.py` and `scripts/bundle-game3d.py` produce single-file
+versions for artifact publishing.
+
+Tests: `./scripts/test.sh` runs the logic and replay suites, the payload
+budgets, layout checks and, if Playwright is installed, the 3D browser suite.
+
+## Deploying
+
+`scripts/build-pages.sh` assembles `dist/` for Cloudflare Pages: the 3D client
+at the root, the shared modules at `/game/src/`, icons, social image,
+`robots.txt`, and `_headers` (content-security policy and other security
+headers). It copies files and stamps the commit into the service-worker cache
+name; it does not compile anything (ADR-007). Then, with Wrangler logged in to
+the owning Cloudflare account:
+
+```bash
+./scripts/test.sh && ./scripts/build-pages.sh
+npx wrangler pages deploy dist --project-name rubble-run --branch main
+```
+
+The project name `rubble-run` is inferred from the live hostname; confirm it in
+the Cloudflare dashboard before the first deploy from this script.
 
 ## Conventions we hold ourselves to
 
@@ -160,6 +199,9 @@ the single-file version that is published as an artifact.
 
 ## Licence
 
-**Not yet chosen** — which means default copyright applies and you cannot yet
-reuse this. If you want to build on it, say so in an issue and that will settle
-the question quickly.
+**Code: MIT** (`LICENSE`), covering `apps/`, `packages/` and `scripts/`. This
+was set as a default on 2026-12-16 so the code can be reused; the owner chose
+it and can change it for future versions. Documentation and research text are
+not yet under a separate licence, so default copyright applies to them until
+the owner decides (a CC BY 4.0 note is intended for the telemetry specification
+once it is published).
