@@ -125,7 +125,7 @@ export function planRound(d, cfg, found, seed) {
       const distractors = d.features.filter((f) => !f.change && !sub.includes(f) && !found.has(f.id) && Math.hypot(f.x - cx, f.y - cy) <= span + 12).length;
       // in the tutorial a tight frame beats one more target (a missing one costs
       // ~30 m of span); after it, the round should be as big as the config asks
-      const cost = Math.round(span * 3) + (cfg.cats === cfg.news ? 90 : 240) * Math.max(0, cfg.targets - k) +
+      const cost = Math.round(span * 3) + (cfg.cats === cfg.news ? 150 : 240) * Math.max(0, cfg.targets - k) +
         1000 * Math.max(0, Math.min(2, cfg.targets) - k) +
         25 * Math.max(0, distractors - cfg.distract) + 4 * Math.max(0, Math.round(span) - cfg.radius) + (hash(seed, a.id * 2 + (fr === 'n' ? 1 : 0)) % 16);
       if (!best || cost < best.cost) best = { cost, pick: sub, cx, cy, span, distractors };
@@ -157,14 +157,15 @@ export function frameCam(focus, aspect, pitch = 0.95, margin = 0.06) {
 export const roundSeed = (seed, i) => hash(seed >>> 0, 1000 + i);
 
 /** First seed at or after `seed` whose district can host the tutorial round
- *  in a close frame: two or more soft storeys on one side of a street, within
- *  TUTORIAL_R metres of their centre. About half of generated districts do. */
+ *  in a close frame (two or more soft storeys on one side of a street, within
+ *  TUTORIAL_R metres of their centre) inside the 20 s first-timer budget.
+ *  About half of generated districts do. */
 export const TUTORIAL_R = 60;
 export function tutorialSeed(seed) {
   const cfg = nextRoundConfig(newSkill(), 0);
   for (let k = 0; k < 64; k++) {
     const s = (seed + k) >>> 0, p = planRound(generate(s), cfg, new Set(), roundSeed(s, 0));
-    if (p && p.targets.length >= 2 && p.focus.R <= TUTORIAL_R) return s;
+    if (p && p.targets.length >= 2 && p.focus.R <= TUTORIAL_R && firstTimerSeconds(cfg, p, generate(s)) <= 20) return s;
   }
   return seed >>> 0;
 }
@@ -255,14 +256,14 @@ export const saveSkill = (s) => JSON.stringify(s);
 
 /**
  * Tuning model of a first-time player, used to size the tutorial (an
- * assumption to replace with playtest data, not a measurement): 1.2 s per
- * flash, 2 s to tap a flashed target, otherwise 3.5 s + 1 s per 25 m of frame
+ * assumption to replace with playtest data, not a measurement): 3 s to read
+ * the coach line in a tutorial, 1.2 s per flash, 2 s to tap a flashed target, otherwise 3.5 s + 1 s per 25 m of frame
  * radius + 1 s per off-target feature in frame (up to 6). Returns seconds.
  */
 export function firstTimerSeconds(cfg, plan, d) {
   const news = listOf(cfg.news), flashed = new Set();
   for (const c of news) { const fid = plan.targets.find((x) => d.features[x].cls === c); if (fid != null) flashed.add(fid); }
-  let t = 1.2 * flashed.size;
+  let t = 1.2 * flashed.size + (cfg.cats === cfg.news && !cfg.n ? 3 : 0);
   for (const fid of plan.targets) t += flashed.has(fid) ? 2 : 3.5 + plan.focus.R / 25 + Math.min(6, plan.distractors);
   return Math.round(t * 10) / 10;
 }

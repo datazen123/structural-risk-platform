@@ -13,6 +13,10 @@ echo "== Brace logic, scoring, flow, triage, telemetry replay =="
 node --test apps/brace/test/logic.test.mjs
 
 echo
+echo "== Brace onboarding + adaptive difficulty (synthetic players, apps/brace/docs/design-onboarding-dda.md) =="
+node apps/brace/test/players.mjs
+
+echo
 echo "== replay fidelity (ADR-002, R5: shipped path must replay bit-exactly) =="
 node --test packages/contract/test/replay.test.mjs
 

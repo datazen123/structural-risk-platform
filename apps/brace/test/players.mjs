@@ -74,3 +74,21 @@ export function session(kind, seed, n, skill = newSkill()) {
   }
   return { trace, skill: s };
 }
+
+// `node apps/brace/test/players.mjs` prints a tuning report (scripts/test.sh runs it).
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const { generate } = await import('../src/district.js');
+  const { planRound: plan, firstTimerSeconds } = await import('../src/adapt.js');
+  const secs = [];
+  for (let i = 0; i < 200; i++) {
+    const s = tutorialSeed((i * 2654435761) >>> 0), d = generate(s), cfg = nextRoundConfig(newSkill(), 0);
+    secs.push(firstTimerSeconds(cfg, plan(d, cfg, new Set(), roundSeed(s, 0)), d));
+  }
+  secs.sort((a, b) => a - b);
+  console.log(`   tutorial, modelled first-timer over 200 districts: median ${secs[100]} s, max ${secs[199]} s (budget <= 20 s)`);
+  if (secs[199] > 20) { console.log('   FAIL: tutorial over 20 s'); process.exit(1); }
+  for (const kind of ['expert', 'average', 'novice']) {
+    const { trace } = session(kind, 12345, 6);
+    console.log(`   ${kind.padEnd(7)} levels by round: ${trace.map((x) => x.cfg.level).join(' ')}  · types taught: ${trace.map((x) => listOf(x.after.intro).length).join(' ')}  · auto-hints allowed: ${trace.map((x) => x.cfg.hints).join(' ')}`);
+  }
+}
