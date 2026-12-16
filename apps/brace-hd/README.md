@@ -23,7 +23,7 @@ node ../../tools/worldlint/cli.mjs         # world-coherence gate (also in scrip
 node ../../tools/worldlint/shots.mjs DIR   # screenshot rubric poses + baseline diff
 ```
 
-Measured 2026-12-16: PWA first load **296.6 KB gz** (8 files: HTML, JS, two
+Measured 2026-12-16 at HD 0.2.0 (`4afcc52`): PWA first load **310.1 KB gz**, single file 1,173.9 KB raw, 314.5 KB gz. Before (HD preview): PWA first load **296.6 KB gz** (8 files: HTML, JS, two
 kits, manifest, icons, sw; budget 3 MB). Single file **1,134 KB raw, 300.9 KB
 gz**. Headless Chromium with SwiftShader (no GPU) at 390x844: ~10 fps, which says
 nothing about phones (unmeasured). worldlint: 192 scenes, 0 errors, <= 32

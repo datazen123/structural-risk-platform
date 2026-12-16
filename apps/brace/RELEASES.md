@@ -29,6 +29,7 @@ rights: `git push origin --tags`.
 | Build | Commit | Date | Where it was published |
 |---|---|---|---|
 | Brace HD preview | `51c5453` | 2026-12-16 | claude.ai artifact "Brace: Before the Quake — HD prototype", version 1797433339-889a (built before v0.2.0 merged; Spot is still the all-five hunt) |
+| brace-hd 0.2.0 | `4afcc52` (merge of `feature/brace-hd-reveal-adaptive`) | 2026-12-16 | pending republish (quake reveal in 3D, adaptive Spot rounds; 310.1 KB gz PWA first load, 314.5 KB gz single file) |
 
 # Related releases in this repo
 

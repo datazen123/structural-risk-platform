@@ -1,6 +1,6 @@
 # Changelog: Brace HD
 
-## [0.2.0] — 2026-12-16 (with brace-v0.3.0)
+## [0.2.0] — 2026-12-16 (merge `4afcc52`, with brace-v0.3.0)
 P031 (show which buildings were at risk, and why) and P030 (start easy, adapt) in HD.
 ### Added
 - Quake reveal in 3D on the shared model and deck (`apps/brace/src/reveal.js`, `deck.js`): after the
