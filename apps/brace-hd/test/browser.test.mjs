@@ -1,0 +1,225 @@
+// Browser tests for Brace HD in headless Chromium (WebGL via SwiftShader) at
+// phone sizes. Needs `npm run build` and `npm run build:single` first.
+//   node --test apps/brace-hd/test/browser.test.mjs
+// Plays every stage through synthetic taps on a pinned seed, then replays the
+// event log through the MVP's own sim and requires the identical result (the
+// same seeded game in either version, ADR-011). Also: no console errors, no
+// horizontal overflow, 44 px targets, the single-file build with the network
+// refused, and the rendered three.js scene checked by worldlint.
+// What this cannot tell you: real iOS Safari / Android GPU behaviour or frame rate.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { execSync } from 'node:child_process';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { replay } from '../../brace/src/game.js';
+import { fromB64 } from '../../brace/src/tele.js';
+import { generate } from '../../brace/src/district.js';
+import { lint } from '../../../tools/worldlint/rules.mjs';
+
+const require = createRequire(import.meta.url);
+let pw = null;
+try { pw = require('playwright'); } catch {
+  try { pw = require(join(execSync('npm root -g').toString().trim(), 'playwright')); } catch {}
+}
+const REPO = fileURLToPath(new URL('../../../', import.meta.url));
+const DIST = join(REPO, 'dist-brace-hd/');
+const SINGLE = join(REPO, 'dist-brace-hd-single/index.html');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.glb': 'model/gltf-binary', '.json': 'application/json' };
+const SEED = 12345;
+const ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+let server, base, browser;
+const skip = (!pw && 'playwright not installed') || (!existsSync(join(DIST, 'index.html')) && 'run `npm run build` in apps/brace-hd first');
+
+before(async () => {
+  if (skip) return;
+  server = createServer(async (req, res) => {
+    let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (p.endsWith('/')) p += 'index.html';
+    const f = normalize(join(DIST, p));
+    if (!f.startsWith(DIST)) { res.writeHead(403).end(); return; }
+    try { res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream' }).end(await readFile(f)); }
+    catch { res.writeHead(404).end(); }
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}/`;
+  browser = await pw.chromium.launch({ args: ARGS });
+});
+after(async () => { await browser?.close(); server?.close(); });
+
+async function open(width, height, url = base + '?seed=' + SEED) {
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(url, { waitUntil: 'load' });
+  await page.waitForFunction(() => window.__braceHD && window.__braceHD.ready(), null, { timeout: 90000 });
+  return { ctx, page, errors };
+}
+const overflow = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+const stage = (page) => page.evaluate(() => window.__brace.game().stage);
+async function minTarget(page, sel) {
+  const boxes = await page.$$eval(sel, (els) => els.filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height, e.id || e.className]; }));
+  for (const [w, h, id] of boxes) assert.ok(w >= 44 && h >= 44, `${id} is ${w}x${h}, under 44px`);
+}
+
+/** Play all four stages through the UI. */
+async function playThrough(page, w, h) {
+  await page.tap('#begin');
+  assert.equal(await stage(page), 'spot');
+  await minTarget(page, '#tools button, #top button, #camctl button');
+  const n = await page.evaluate(() => window.__brace.game().d.features.length);
+  let hits = 0;
+  for (let f = 0; f < n; f++) {
+    const [x, y] = await page.evaluate((f) => window.__brace.featureXY(f), f);
+    if (x < 8 || x > w - 60 || y < 80 || y > h - 170) continue;
+    const cls = await page.evaluate((f) => window.__brace.game().d.features[f].cls, f);
+    await page.tap('#tool' + cls);
+    await page.touchscreen.tap(x, y);
+    hits++;
+  }
+  assert.ok(hits >= 3, 'some features on screen at start');
+  const s = await page.evaluate(() => window.__brace.game().spotStats());
+  assert.ok(s.found >= 3, `found ${s.found}`);
+  assert.equal(await overflow(page), 0, 'overflow in spot');
+  if (await stage(page) === 'spot') await page.tap('#finish');
+  await page.tap('#resnext');
+  assert.equal(await stage(page), 'score');
+  await page.tap('#ack');
+  await page.waitForTimeout(400);
+  assert.ok(await page.evaluate(() => window.__braceHD.manifest().items.some((it) => it.fid === window.__brace.game().change.id)), 'the new roof tank is drawn');
+  for (let k = 0; k < 8; k++) {
+    const bid = await page.evaluate(() => { const g = window.__brace.game(); return g.d.buildings.find((b) => b.use !== 'hospital' && !g.braced.has(b.id) && (() => { const [x, y] = window.__brace.buildingXY(b.id); return x > 20 && x < innerWidth - 70 && y > 90 && y < innerHeight * 0.5; })())?.id; });
+    if (bid == null) break;
+    const [x, y] = await page.evaluate((b) => window.__brace.buildingXY(b), bid);
+    await page.touchscreen.tap(x, y);
+    if (await page.$('#brace')) await page.tap('#brace');
+    if (await page.evaluate(() => window.__brace.game().braced.size) >= 3) break;
+  }
+  assert.ok(await page.evaluate(() => window.__brace.game().braced.size) >= 1, 'braced at least one');
+  assert.equal(await overflow(page), 0, 'overflow in score');
+  await page.tap('#quake');
+  await page.waitForSelector('#result:not([hidden])');
+  await page.tap('#resnext');
+  assert.equal(await stage(page), 'route');
+  const plans = await page.evaluate(() => {
+    const g = window.__brace.game(), d = g.d, bl = g.outcome.blocked;
+    const adj = d.nodes.map(() => []); for (const e of d.edges) if (!bl.has(e.id)) { adj[e.a].push(e.b); adj[e.b].push(e.a); }
+    return d.hoods.map((h) => { const prev = { [h.node]: -1 }, q = [h.node]; while (q.length) { const u = q.shift();
+      if (d.spaces.some((s) => s.entry.includes(u))) { const p = []; for (let x = u; x !== -1; x = prev[x]) p.unshift(x); return p; }
+      for (const v of adj[u]) if (!(v in prev)) { prev[v] = u; q.push(v); } } return null; });
+  });
+  for (const [hd, p] of plans.entries()) {
+    await page.tap(`[data-hood="${hd}"]`);
+    for (const nid of p.slice(1)) { const [x, y] = await page.evaluate((n) => window.__brace.nodeXY(n), nid); await page.touchscreen.tap(x, y); }
+  }
+  assert.equal(await page.evaluate(() => window.__brace.game().routes.filter(Boolean).length), plans.length, 'every route drawn by tapping');
+  await page.tap('#run');
+  await page.waitForSelector('#result:not([hidden])', { timeout: 3000 }).catch(() => page.tap('#skip'));
+  await page.waitForSelector('#result:not([hidden])');
+  await page.tap('#resnext');
+  assert.equal(await stage(page), 'triage');
+  const plan = await page.evaluate(() => window.__brace.solve().assign);
+  for (const [i, a] of plan.entries()) {
+    if (a < 0) continue;
+    const type = await page.evaluate((i) => { const t = window.__brace.game().sc.tokens[i]; return t.kind + t.type; }, i);
+    const chip = await page.evaluateHandle((type) => [...document.querySelectorAll('#yard [data-tok]')].find((e) => { const t = window.__brace.game().sc.tokens[+e.dataset.tok]; return t.kind + t.type === type; }), type);
+    await chip.asElement().tap();
+    await page.tap(`[data-dest="${a}"] .h`);
+  }
+  await minTarget(page, '#panel button');
+  assert.equal(await overflow(page), 0, 'overflow in triage');
+  await page.tap('#dispatch');
+  const r = await page.evaluate(() => window.__brace.game().summary());
+  assert.equal(r.stage, 'done');
+  assert.equal(r.triage.score, r.triage.best, 'solver plan placed through the UI scores the best');
+  await page.waitForSelector('#result:not([hidden])');
+  await page.tap('#resnext');
+  await page.waitForSelector('#fexport');
+  return r;
+}
+
+for (const [w, h] of [[390, 844], [360, 800]]) {
+  test(`${w}x${h}: loads clean, honest intro, every stage playable by touch, same result as the MVP sim`, { skip }, async () => {
+    const { ctx, page, errors } = await open(w, h);
+    try {
+      assert.equal(await page.title(), 'Brace: Before the Quake');
+      assert.match(await page.textContent('#intro'), /Brace is a game\.\s*Its risk scores are not engineering assessments\. Labels stay on your device\./);
+      assert.equal(await overflow(page), 0);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), true, 'no page scroll');
+      await minTarget(page, '#intro button');
+      const r = await playThrough(page, w, h);
+      // parity: the HD client's event log, replayed by the MVP's own sim, gives the same game
+      const log = await page.evaluate(() => JSON.parse(localStorage.getItem('brace.last')).log);
+      const g = replay(fromB64(log));
+      assert.deepEqual(g.summary(), r, 'MVP replay of the HD log differs');
+      assert.ok(r.events > 10);
+      // the rendered three.js scene is the linted world
+      const scene = await page.evaluate(() => ({ man: window.__braceHD.manifest(), scene: window.__braceHD.scene(), kit: window.__braceHD.kitMeta }));
+      const d = generate(SEED);
+      const res = lint(scene.man, { kit: scene.kit, district: { ...d, features: [...d.features, g.change] }, scene: scene.scene });
+      assert.deepEqual(res.errors.filter((e) => e.rule === 'scene_match' || e.rule === 'perf_budget'), []);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+}
+
+test('skin switch changes the look, not the game; sound is off by default', { skip }, async () => {
+  const { ctx, page, errors } = await open(390, 844);
+  try {
+    await page.tap('#begin');
+    assert.equal(await page.getAttribute('#sbtn', 'aria-pressed'), 'false');
+    const before = await page.evaluate(() => JSON.stringify(window.__brace.game().d));
+    await page.tap('#mbtn');
+    await page.tap('[data-skin="grove"]');
+    await page.waitForFunction(() => window.__braceHD.manifest().skin === 'grove');
+    await page.tap('#settings [data-close]');
+    assert.match(await page.textContent('#toolrow'), /Honey pot/);
+    assert.equal(await page.evaluate(() => JSON.stringify(window.__brace.game().d)), before);
+    assert.equal(await page.evaluate(() => window.__braceHD.manifest().items.some((it) => it.rwc === 'car')), false, 'no cars in the Grove');
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});
+
+test('single-file build: no network requests, no service worker, playable with storage blocked', { skip: skip || (!existsSync(SINGLE) && 'run `npm run build:single` first') }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  const errors = [], requests = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.route('**/*', (r) => { const u = r.request().url(); if (u === 'http://bundle.test/') return r.fallback(); requests.push(u); return r.abort(); });
+  const html = await readFile(SINGLE, 'utf8');
+  await page.route('http://bundle.test/', (r) => r.fulfill({ body: html, contentType: 'text/html' }));
+  await page.addInitScript(() => { Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } }); });
+  try {
+    await page.goto('http://bundle.test/', { waitUntil: 'load' });
+    await page.waitForFunction(() => window.__braceHD && window.__braceHD.ready(), null, { timeout: 90000 });
+    await page.tap('#begin');
+    await page.tap('#finish'); await page.tap('#resnext');
+    assert.equal(await stage(page), 'score');
+    assert.deepEqual(requests.filter((u) => !u.startsWith('data:') && !u.startsWith('blob:')), [], 'bundle made network requests');
+    assert.equal(await page.evaluate(() => navigator.serviceWorker?.controller ?? null), null);
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});
+
+test('frame rate (indicative only: headless SwiftShader, no GPU)', { skip }, async () => {
+  const { ctx, page } = await open(390, 844, base + '?seed=' + SEED);
+  try {
+    await page.tap('#begin');
+    await page.waitForTimeout(4000);
+    const fps = await page.evaluate(() => window.__braceHD.fps());
+    const dpr = await page.evaluate(() => window.__braceHD.dpr());
+    const out = join(REPO, 'apps/brace-hd/test/.last-fps.json');
+    await mkdir(join(REPO, 'apps/brace-hd/test'), { recursive: true });
+    await writeFile(out, JSON.stringify({ fps: Math.round(fps * 10) / 10, dpr, note: 'headless SwiftShader; not a phone measurement' }) + '\n');
+    console.log(`   headless fps ${fps.toFixed(1)} at dpr ${dpr}`);
+    assert.ok(fps > 0);
+  } finally { await ctx.close(); }
+});
+void readFileSync;

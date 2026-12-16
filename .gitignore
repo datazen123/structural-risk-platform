@@ -16,3 +16,4 @@ dist-brace-hd/
 dist-brace-hd-single/
 apps/brace-hd/assets/raw/
 apps/brace-hd/test/.last-fps.json
+__pycache__/

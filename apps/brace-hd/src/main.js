@@ -1,0 +1,978 @@
+// Brace HD: bootstrap, input, UI and the 2D overlay. The game is the MVP's
+// pure sim (apps/brace/src), imported unchanged: same seed + same events =
+// same score in either version (ADR-010, ADR-011). This file only turns
+// touches into the same quantised events and shows the result in 3D.
+import { Game, SPOT_SECONDS, BRACES } from '../../brace/src/game.js';
+import { fitCam, heatColor } from '../../brace/src/view.js';
+import { quantCam, quantTap, basis, project, NEAR, LIMITS } from '../../brace/src/cam.js';
+import { EV, cocoExport, toB64 } from '../../brace/src/tele.js';
+import { SKINS, skinById, CLS_COLOR, icon } from '../../brace/src/skins.js';
+import { WEIGHTS, base, aggregate, screening, FLAG_AT } from '../../brace/src/risk.js';
+import { Flow, stepEdge } from '../../brace/src/evac.js';
+import { DEADLINE, POINTS, solve } from '../../brace/src/triage.js';
+import { adjacency } from '../../brace/src/district.js';
+import { NAME, TITLE } from '../../brace/src/config.js';
+import { compose } from './world/compose.js';
+import { autofix } from '../../../tools/worldlint/rules.mjs';
+import { World } from './render/world.js';
+import { loadKit } from './render/kit.js';
+import { kitMeta, kitBuffer } from './assets.js';
+import { sound } from './audio.js';
+import { daily, shareText, shareCard } from './share.js';
+
+const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* sandboxed: fine */ } }
+};
+const Q = new URLSearchParams(location.search);
+const reduced = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+const HOOD_COL = ['#3b82f6', '#e0457b', '#22a06b'];
+const TYPE_COL = { icu: '#c2185b', surgery: '#d9480f', dialysis: '#2b6cb0', general: '#2f855a', water: '#0284c7', food: '#a16207', power: '#7c3aed' };
+
+// ---------------------------------------------------------------- state
+const cv = /** @type {HTMLCanvasElement} */ ($('cv'));
+const ov = /** @type {HTMLCanvasElement} */ ($('ov'));
+const octx = /** @type {CanvasRenderingContext2D} */ (ov.getContext('2d'));
+let world = null;
+try { world = new World(cv, { quality: Q.get('q') || 'auto' }); }
+catch (e) { $('nogl').hidden = false; throw e; }
+let skin = skinById(Q.get('skin') || store.get('brace.skin') || 'city');
+let hazard = store.get('brace.hazard') === 'flood' ? 'flood' : 'quake';
+/** @type {Game} */ let game;
+let man = null;                                    // the scene manifest on screen
+const kits = new Map();                             // skin id -> Map(role -> geometry)
+let cam = { tx: 150, ty: 150, yaw: 0.5, pitch: 0.95, dist: 300 }, goal = null;
+let tool = 2, sel = -1, draftHood = 0, draft = [], selTok = -1;
+let clockMs = 0, lastNow = 0, paused = false, running = false;
+let pulses = [], flow = null, flowAcc = 0, raf = 0, hazardAt = -1, dailyN = 0;
+const inset = { top: 0, bottom: 0 };
+let W = 390, H = 844;
+
+const ann = (msg) => { const el = $('live'); el.textContent = ''; setTimeout(() => { el.textContent = msg; }, 30); };
+let toastT = 0;
+function toast(msg, kind = '') {
+  const el = $('toast'); el.textContent = msg; el.className = kind; clearTimeout(toastT);
+  toastT = setTimeout(() => { el.className = 'off'; }, 1800);
+  ann(msg);
+}
+const tds = () => Math.min(65535, Math.round(clockMs / 100));
+const Wd = () => skin.words;
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+
+// ---------------------------------------------------------------- viewport and projection (cam.js, exactly)
+function area() {
+  const h = Math.max(50, H - inset.top - inset.bottom);
+  return { x: 0, y: inset.top, w: W, h, aspect: W / h };
+}
+/** Sim point -> canvas px [x, y, depth]. */
+function P(x, y, z) {
+  const A = area(), B = basis(cam), [u, v, d] = project(B, A.aspect, x, y, z);
+  return [A.x + u * A.w, A.y + v * A.h, d > NEAR ? d : 0];
+}
+function resize() {
+  const vv = window.visualViewport, app = $('app');
+  H = Math.round(vv ? vv.height : innerHeight); W = Math.round(vv ? vv.width : innerWidth);
+  if (H > 0) { app.style.height = H + 'px'; app.style.width = W + 'px'; }
+  world.resize(W, H);
+  const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
+  ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr);
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (game) layout();
+  dirty();
+}
+(function () {
+  const vv = window.visualViewport;
+  if (vv) vv.addEventListener('resize', resize);
+  addEventListener('resize', resize);
+  addEventListener('orientationchange', () => setTimeout(resize, 250));
+})();
+
+// ---------------------------------------------------------------- skins and kits
+async function ensureKit(id) {
+  if (!kits.has(id)) kits.set(id, await loadKit(await kitBuffer(id)));
+  return kits.get(id);
+}
+function applySkin() {
+  const r = document.documentElement.style;
+  for (const [k, v] of Object.entries(skin.ui)) r.setProperty(k, v);
+  r.setProperty('--font', skin.font);
+  document.documentElement.dataset.skin = skin.id;
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', skin.ui['--bg']);
+  $('tagline').textContent = skin.words.tagline;
+  document.querySelectorAll('.hz').forEach((e) => { e.textContent = Wd().hazard[hazard]; });
+  buildTools(); segs();
+}
+async function setSkin(id) {
+  skin = skinById(id); store.set('brace.skin', skin.id);
+  applySkin();
+  if (game) { await rebuild(); renderStage(); }
+}
+/** (Re)compose the world from the district and the hazard outcome so far. */
+async function rebuild() {
+  const kit = await ensureKit(skin.id);
+  world.district = game.d;
+  const change = game.changed ? game.change : null;
+  man = compose(game.d, { skin: skin.id, kit: kitMeta, change });
+  autofix(man);                                   // safe snaps only; worldlint fails the build on anything else
+  world.build(man, kit, skin.id);
+  if (game.outcome) {
+    world.setPost(postManifest());
+    world.playHazard(game.outcome.collapsed, game.hazard, { instant: true });
+  }
+  world.setLook(lookStage(), true);
+  refreshRibbons(); tints();
+  dirty();
+}
+function postManifest() {
+  const m = compose(game.d, { skin: skin.id, kit: kitMeta, outcome: game.outcome, change: game.changed ? game.change : null });
+  autofix(m);
+  return m;
+}
+const lookStage = () => (game.stage === 'done' ? 'triage' : game.stage);
+
+// ---------------------------------------------------------------- game flow
+async function newGame(seed, isDaily = false) {
+  dailyN = isDaily ? daily().n : 0;
+  game = new Game(seed, { hazard, skin: SKINS.indexOf(skin) });
+  clockMs = 0; sel = -1; draft = []; draftHood = 0; selTok = -1; flow = null; pulses = []; hazardAt = -1;
+  world.setConvoy([]); world.setCrowd([]);
+  layout();
+  const A = area();
+  cam = fitCam(game.d, A.aspect, 0.92, 0.55, 0.0);
+  cam.dist *= 0.5;
+  goal = null;
+  running = $('intro').hidden; paused = false;
+  await rebuild();
+  renderStage();
+  ann(`${Wd().stage[0]}: find risky features. ${game.d.features.length} to find.`);
+}
+function insetFor(stage) {
+  const top = 64;
+  if (stage === 'spot') return { top, bottom: ($('tools').offsetHeight || 150) };
+  if (stage === 'triage') return { top, bottom: Math.round(H * 0.6) };
+  return { top, bottom: Math.min(Math.round(H * 0.46), $('panel').offsetHeight || 260) };
+}
+function layout() {
+  if (!game) return;
+  const st = game.stage;
+  const ins = insetFor(st === 'done' ? 'route' : st);
+  inset.top = ins.top; inset.bottom = ins.bottom;
+  $('camctl').style.bottom = (ins.bottom + 10) + 'px';
+  if ((st === 'route' || st === 'triage' || st === 'done') && hazardAt < 0) frameTop(true);
+}
+function frameTop(instant) {
+  const c = fitCam(game.d, area().aspect, 1.12, 0.18, 0.015, 14);
+  if (instant || reduced.matches) { cam = c; goal = null; } else goal = c;
+}
+function renderStage() {
+  const st = game.stage;
+  const idx = { spot: 0, score: 1, route: 2, triage: 3, done: 3 }[st];
+  $('stagenum').textContent = String(idx + 1);
+  $('stagename').textContent = Wd().stage[idx];
+  document.querySelectorAll('#dots i').forEach((e, k) => { e.className = k < idx ? 'done' : k === idx ? 'on' : ''; });
+  $('tools').hidden = st !== 'spot';
+  $('camctl').hidden = !(st === 'spot' || st === 'score');
+  $('panel').hidden = st === 'spot';
+  $('clock').textContent = '';
+  if (st === 'spot') spotHud();
+  if (st === 'score') scorePanel();
+  if (st === 'route') routePanel();
+  if (st === 'triage' || st === 'done') triagePanel();
+  world.setLook(lookStage());
+  layout(); tints(); refreshRibbons();
+  dirty();
+}
+
+// ---------------------------------------------------------------- SPOT
+function buildTools() {
+  const row = $('toolrow');
+  row.innerHTML = '';
+  Wd().feature.forEach((name, k) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'tool'; b.id = 'tool' + k;
+    b.style.setProperty('--c', CLS_COLOR[k]);
+    b.setAttribute('aria-pressed', String(k === tool));
+    b.innerHTML = `<span class="ic">${icon(k, 24)}</span><span>${name}</span>`;
+    b.addEventListener('click', () => { tool = k; sound.tap(); buildTools(); });
+    row.appendChild(b);
+  });
+  $('hint').innerHTML = `<span class="hdot" style="background:${CLS_COLOR[tool]}"></span><span><b>${Wd().feature[tool]}:</b> ${Wd().featureHint[tool]}. Tap it.</span>`;
+}
+function spotHud() {
+  const s = game.spotStats();
+  $('status').textContent = `${s.found} of ${s.total} found · ${s.taps} taps`;
+  const left = Math.max(0, SPOT_SECONDS - Math.floor(clockMs / 1000));
+  $('clock').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  $('clock').className = left <= 10 ? 'low' : '';
+  $('prog').style.width = Math.round((s.found / Math.max(1, s.total)) * 100) + '%';
+}
+function spotTap(px, py) {
+  const A = area();
+  const u = (px - A.x) / A.w, v = (py - A.y) / A.h;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return;
+  const q = quantCam(cam, A.aspect), [su, sv] = quantTap(u, v);
+  const r = game.apply([EV.LABEL, tds(), tool, su, sv, ...q]);
+  if (!r) return;
+  const nm = Wd().feature[tool];
+  pulses.push({ px, py, at: performance.now(), r: r.result, fid: r.fid });
+  if (r.result === 'hit') {
+    const f = game.d.features[r.fid];
+    world.burst(f.x, f.y, f.z, CLS_COLOR[f.cls], 22); sound.hit();
+    toast(`${nm}: found!`, 'good');
+  } else if (r.result === 'repeat') { toast('Already labelled'); sound.tap(); }
+  else {
+    sound.miss();
+    if (r.result === 'wrong') toast(`Something is there, but not a ${nm.toLowerCase()}`, 'bad');
+    else toast(r.bid >= 0 ? `No ${nm.toLowerCase()} on that ${Wd().building}` : 'Nothing there', 'bad');
+  }
+  const s = game.spotStats();
+  spotHud();
+  if (s.found === s.total) endSpot();
+  dirty();
+}
+function endSpot() {
+  if (game.stage !== 'spot') return;
+  game.apply([EV.END_SPOT, tds()]);
+  const s = game.spotStats();
+  const stars = s.recall >= 80 && s.precision >= 80 ? 3 : s.recall >= 50 ? 2 : 1;
+  sound.done();
+  showResult(`<div class="kicker">${Wd().stage[0]} complete</div><h2>You found ${s.found} of ${s.total}</h2>
+    <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
+    <dl class="stat"><div><dt>Found (recall)</dt><dd>${s.recall}%</dd></div><div><dt>Accurate (precision)</dt><dd>${s.precision}%</dd></div></dl>
+    <p>Missed features now show as dashed rings. Every tap was saved as a label on this device.</p>`,
+  'Next: score the blocks', () => { renderStage(); });
+}
+
+// ---------------------------------------------------------------- SCORE
+function tints() {
+  if (!game) return;
+  const st = game.stage;
+  if (st !== 'score' || !game.changed) { world.setTint(sel >= 0 && st === 'score' ? new Map([[sel, [skin.ui['--accent'], 0.35]]]) : null); return; }
+  const sc = game.scores(), m = new Map();
+  for (const b of game.d.buildings) m.set(b.id, [b.id === sel ? skin.ui['--accent'] : heatColor(skin, sc[b.id].score), b.id === sel ? 0.55 : 0.62]);
+  world.setTint(m);
+}
+function scorePanel() {
+  const P_ = $('panel');
+  const ag = aggregate(game.d, game.scores());
+  const legend = `<div class="legend"><span><i style="background:${skin.world.heat[0]}"></i>Low</span><span><i style="background:${skin.world.heat[1]}"></i>Moderate</span><span><i style="background:${skin.world.heat[2]}"></i>High: look closer</span></div>`;
+  const hoods = `<div class="kv">${ag.hoods.map((h) => `<span class="tag ${h.mean >= FLAG_AT ? 'hi' : ''}">${Wd().hoods[h.id]} ${h.mean}${h.high ? ` · ${h.high} flagged` : ''}</span>`).join('')}</div>`;
+  if (!game.changed) {
+    const c = game.change, b = game.d.buildings[c.bid];
+    $('status').textContent = 'New imagery arrived';
+    P_.innerHTML = `<div class="grab"></div><h2>Something changed</h2><div class="card">New imagery shows a <b>${Wd().feature[0].toLowerCase()}</b> added to ${Wd().building} ${b.id} since your survey. Scores re-run whenever a ${Wd().building} changes.</div>
+      ${legend}<div class="row"><button class="btn" id="ack" type="button">Update the map</button></div>`;
+    $('ack').onclick = () => {
+      const r = game.apply([EV.ACK, tds()]);
+      if (!r) return;
+      sel = r.bid; focusBuilding(r.bid);
+      const ch = game.change;
+      rebuild();                                  // the new roof tank appears in the world
+      world.burst(ch.x, ch.y, ch.z, CLS_COLOR[0], 26); sound.hit();
+      toast(`${cap(Wd().building)} ${r.bid}: ${r.before} → ${r.after}`);
+      scorePanel(); tints(); dirty();
+    };
+    requestAnimationFrame(layout);
+    return;
+  }
+  $('status').textContent = `${BRACES - game.braced.size} of ${BRACES} braces left`;
+  let selHtml = `<p>Colours show each ${Wd().building}'s score. Tap a ${Wd().building} to see why, then brace up to ${BRACES} before the ${Wd().hazard[hazard]}.</p>`;
+  if (sel >= 0) {
+    const b = game.d.buildings[sel], s = game.scores()[sel];
+    const parts = s.parts.map(([c, p]) => `${Wd().feature[c]} +${p}`).join(' · ');
+    const on = game.braced.has(sel), hosp = b.use === 'hospital';
+    selHtml = `<div class="card"><div class="row" style="justify-content:space-between"><b>${hosp ? Wd().origin : cap(Wd().building) + ' ' + b.id}</b><span class="tag ${s.score >= FLAG_AT ? 'hi' : ''}">Score ${s.score}</span></div>
+      <div class="sub">Height ${b.storeys + (b.added ? 1 : 0)} storeys +${base(b)}${parts ? ' · ' + parts : ' · nothing spotted'}<br>${screening(s.score)}</div>
+      ${hosp ? '<div class="sub">The hospital is already on the retrofit list.</div>' :
+      `<button class="btn ${on ? 'alt' : ''} wide" id="brace" type="button" aria-pressed="${on}">${on ? 'Remove brace' : `${Wd().brace} this ${Wd().building}`}</button>`}</div>`;
+  }
+  P_.innerHTML = `<div class="grab"></div>${selHtml}${hoods}${legend}
+    <div class="row"><button class="btn alt" id="how" type="button" style="flex:none">Scoring</button><button class="btn danger" id="quake" type="button">${hazard === 'flood' ? 'Bring the flood' : 'Trigger the quake'}</button></div>`;
+  $('how').onclick = howCard;
+  $('quake').onclick = quake;
+  const br = document.getElementById('brace');
+  if (br) br.onclick = () => {
+    const r = game.apply([EV.BRACE, tds(), sel]);
+    if (!r) { toast(`All ${BRACES} braces used. Remove one first.`, 'bad'); return; }
+    if (r.on) { const b = game.d.buildings[sel]; world.burst((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h + 2, skin.world.braced, 24); sound.brace(); }
+    toast(r.on ? `${Wd().braced}: ${Wd().building} ${sel}` : 'Brace removed', r.on ? 'good' : '');
+    scorePanel(); dirty();
+  };
+  requestAnimationFrame(layout);
+}
+function focusBuilding(bid) {
+  const b = game.d.buildings[bid];
+  const f = fitCam(game.d, area().aspect, cam.pitch, cam.yaw, 0);
+  goal = clampCam({ ...cam, tx: (b.x0 + b.x1) / 2, ty: (b.y0 + b.y1) / 2, dist: f.dist * 0.5 });
+  if (reduced.matches) { cam = goal; goal = null; }
+}
+function howCard() {
+  const rows = Wd().feature.map((f, k) => `<tr><td><span style="color:${CLS_COLOR[k]}">●</span> ${f}</td><td>+${WEIGHTS[k]}</td></tr>`).join('');
+  showResult(`<h2>How this is scored</h2>
+    <div class="honest">This is a game score, not an engineering assessment. Like a rapid visual screening, it can only suggest a closer look by an engineer. It never says a building is safe.</div>
+    <table class="w"><tr><td>Base: 8 + 3 per storey</td><td>8–32</td></tr>${rows}<tr><td>Flag for a closer look at</td><td>${FLAG_AT}+</td></tr></table>
+    <p>Only features you spotted count. Bracing cuts a ${Wd().building}'s chance of failing in the game's simulated ${Wd().hazard[hazard]} by 60%. Roof mass has a low weight because the evidence for it is weaker.</p>`, 'Got it', () => {});
+}
+function quake() {
+  const o = game.apply([EV.QUAKE, tds()]);
+  if (!o) return;
+  sel = -1; draftHood = 0; draft = [game.d.hoods[0].node];
+  world.setTint(null);
+  world.setPost(postManifest());
+  world.setLook('route');
+  // pull back to see the whole district, then play the event
+  const c = fitCam(game.d, (W / Math.max(50, H - 64 - Math.round(H * 0.3))), 0.85, cam.yaw, 0.02, 14);
+  goal = reduced.matches ? null : c; if (reduced.matches) cam = c;
+  hazardAt = performance.now();
+  world.playHazard(o.collapsed, game.hazard, { instant: reduced.matches });
+  if (game.hazard === 'quake') sound.quake(); else sound.noise(2.5, 260, 0.5);
+  $('tools').hidden = true; $('panel').hidden = true; $('camctl').hidden = true;
+  $('status').textContent = game.hazard === 'quake' ? 'Shaking…' : 'Water rising…';
+  setTimeout(() => {
+    hazardAt = -1;
+    renderStage();
+    const fell = o.collapsed.size, shut = o.blocked.size;
+    const missed = [...o.collapsed].filter((b) => game.scores()[b].score < FLAG_AT).length;
+    showResult(`<div class="kicker">The ${Wd().hazard[hazard]}</div><h2>${fell} ${Wd().building}${fell === 1 ? '' : 's'} failed</h2>
+      <p>${shut} street${shut === 1 ? ' is' : 's are'} closed by ${game.hazard === 'flood' ? 'water' : 'debris'}${o.cleared.size ? `; crews cleared ${o.cleared.size} more so nobody is cut off` : ''}.
+      ${game.braced.size ? `Your ${game.braced.size} braced ${Wd().building}${game.braced.size === 1 ? '' : 's'} had a much lower chance of failing.` : ''}
+      ${missed ? `${missed} of the failures had not been flagged from what you spotted.` : ''}</p>
+      <p>Now draw an escape route from each neighbourhood to open space.</p>`, 'Plan the routes', () => {});
+  }, reduced.matches ? 50 : 4200);
+  dirty();
+}
+
+// ---------------------------------------------------------------- ROUTE
+function nodePts(nodes) { return nodes.map((id) => [game.d.nodes[id].x, game.d.nodes[id].y]); }
+function refreshRibbons() {
+  if (!game) return;
+  const st = game.stage, list = [];
+  if (st === 'route' || (st === 'triage' && flow)) {
+    game.routes.forEach((rt, h) => { if (rt) list.push({ pts: nodePts(rt.nodes), col: HOOD_COL[h] }); });
+    if (st === 'route' && !game.routes[draftHood] && draft.length > 1) list.push({ pts: nodePts(draft), col: HOOD_COL[draftHood], dash: true });
+  }
+  world.setRibbons(list);
+}
+function routePanel() {
+  const d = game.d, P_ = $('panel');
+  const done = game.routes.filter(Boolean).length;
+  $('status').textContent = `${done} of ${d.hoods.length} routes drawn`;
+  const chips = d.hoods.map((h) => {
+    const rt = game.routes[h.id];
+    return `<button type="button" class="tok ${h.id === draftHood ? 'sel' : ''}" data-hood="${h.id}" style="--c:${HOOD_COL[h.id]}"><span class="dot">${rt ? '✓' : h.id + 1}</span>${Wd().hoods[h.id]}<small>${h.pop}</small></button>`;
+  }).join(' ');
+  const h = d.hoods[draftHood];
+  P_.innerHTML = `<div class="grab"></div><p style="margin-bottom:8px">Tap street corners one by one, from <b style="color:${HOOD_COL[draftHood]}">${Wd().hoods[draftHood]}</b>'s meeting point to a green open space. Avoid streets marked ✕; narrow streets are slow.</p>
+    <div class="kv" role="group" aria-label="Neighbourhoods">${chips}</div>
+    <div class="row"><button class="btn alt" id="undo" type="button">Undo</button><button class="btn alt" id="clear" type="button">Clear</button><button class="btn" id="run" type="button" ${done ? '' : 'disabled'}>Evacuate</button></div>`;
+  P_.querySelectorAll('[data-hood]').forEach((b) => b.addEventListener('click', () => {
+    draftHood = +b.getAttribute('data-hood');
+    const rt = game.routes[draftHood];
+    draft = rt ? rt.nodes.slice() : [d.hoods[draftHood].node];
+    routePanel(); refreshRibbons(); dirty();
+  }));
+  $('undo').onclick = () => {
+    if (game.routes[draftHood]) { game.apply([EV.CLEAR, tds(), draftHood]); draft = draft.slice(0, -1); }
+    else if (draft.length > 1) draft.pop();
+    routePanel(); refreshRibbons(); dirty();
+  };
+  $('clear').onclick = () => { game.apply([EV.CLEAR, tds(), draftHood]); draft = [h.node]; routePanel(); refreshRibbons(); dirty(); };
+  $('run').onclick = runEvac;
+  requestAnimationFrame(layout);
+}
+function nodeAt(px, py) {
+  let best = -1, bd = 30;
+  for (const n of game.d.nodes) {
+    const [x, y, z] = P(n.x, n.y, 0);
+    if (z <= 0) continue;
+    const dd = Math.hypot(x - px, y - py);
+    if (dd < bd) { bd = dd; best = n.id; }
+  }
+  return best;
+}
+function routeTap(px, py) {
+  const d = game.d, n = nodeAt(px, py);
+  if (n < 0) return;
+  if (game.routes[draftHood]) { toast('Route done. Clear it to redraw, or pick another neighbourhood.'); return; }
+  const i = draft.indexOf(n);
+  if (i >= 0) { draft = draft.slice(0, i + 1); refreshRibbons(); dirty(); return; }
+  const end = draft[draft.length - 1];
+  const e = d.edges.findIndex((ed) => (ed.a === end && ed.b === n) || (ed.b === end && ed.a === n));
+  if (e < 0) { toast('Pick a corner next to the end of your route'); sound.miss(); return; }
+  if (stepEdge(d, game.outcome.blocked, end, n) < 0) { toast('That street is blocked', 'bad'); sound.miss(); return; }
+  draft.push(n); sound.tap();
+  const sp = d.spaces.findIndex((s) => s.entry.includes(n));
+  if (sp >= 0) {
+    const r = game.apply([EV.ROUTE, tds(), draftHood, sp, draft.length, ...draft]);
+    if (r) {
+      sound.hit();
+      toast(`${Wd().hoods[draftHood]} → ${Wd().space[d.spaces[sp].kind]}: ${(draft.length - 1) * d.P} m`, 'good');
+      const next = d.hoods.findIndex((hh) => !game.routes[hh.id]);
+      if (next >= 0) { draftHood = next; draft = [d.hoods[next].node]; }
+    }
+  }
+  routePanel(); refreshRibbons(); dirty();
+}
+function runEvac() {
+  const routes = game.routes.filter(Boolean);
+  const r = game.apply([EV.EVAC, tds()]);
+  if (!r) return;
+  flow = new Flow(game.d, game.outcome.blocked, routes);
+  flowAcc = 0;
+  $('panel').innerHTML = `<div class="grab"></div><h2>Evacuating…</h2><p id="flowtxt" aria-live="off">0 of ${flow.total} ${Wd().residents} safe</p><div class="bar"><i id="flowbar" style="width:0"></i></div>
+    <div class="row" style="margin-top:10px"><button class="btn alt" id="skip" type="button">Skip to result</button></div>`;
+  $('skip').onclick = () => { while (!flow.done) flow.step(); };
+  if (reduced.matches) while (!flow.done) flow.step();
+  dirty();
+}
+function flowTick(dt) {
+  if (!flow) return;
+  if (!flow.done) {
+    flowAcc += dt * 60;
+    while (flowAcc >= 1 && !flow.done) { flow.step(); flowAcc--; }
+    const res = flow.result();
+    const t = document.getElementById('flowtxt');
+    if (t) t.textContent = `${res.evac} of ${res.total} ${Wd().residents} safe · ${Math.floor(flow.t / 60)}:${String(flow.t % 60).padStart(2, '0')} of 10:00`;
+    const b = document.getElementById('flowbar'); if (b) b.style.width = res.pct + '%';
+    $('clock').textContent = `${Math.floor(flow.t / 60)}:${String(flow.t % 60).padStart(2, '0')}`;
+  }
+  world.setCrowd(flow.packs.map((p) => {
+    const [x, y] = flow.pos(p), rt = flow.routes[p.r], a = game.d.nodes[rt.nodes[p.e]], b = game.d.nodes[rt.nodes[p.e + 1]];
+    return { x, y, col: HOOD_COL[rt.hood], dir: Math.atan2(b.y - a.y, b.x - a.x) };
+  }));
+  if (flow.done && !flow.shown) {
+    flow.shown = true;
+    const e = game.evac;
+    const stars = e.pct >= 85 ? 3 : e.pct >= 55 ? 2 : 1;
+    sound.done();
+    const per = game.d.hoods.map((h) => `<tr><td>${Wd().hoods[h.id]}${game.routes[h.id] ? '' : ' (no route)'}</td><td>${e.perHood[h.id]} / ${h.pop}</td></tr>`).join('');
+    showResult(`<div class="kicker">${Wd().stage[2]} complete</div><h2>${e.evac} of ${e.total} reached safety in 10 minutes</h2>
+      <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
+      <table class="w">${per}</table>${e.turned ? `<p>${e.turned} were turned away from a full open space.</p>` : ''}
+      <p>Shorter routes on wide streets, spread across both open spaces, get more people out.</p>`,
+    'Next: move the patients', () => { flow = null; world.setCrowd([]); renderStage(); });
+  }
+}
+
+// ---------------------------------------------------------------- TRIAGE
+function tokLabel(t) { return t.kind === 'truck' ? Wd().truck[t.type] : Wd().patient[t.type]; }
+function late(i) {
+  const t = game.sc.tokens[i], a = game.assign[i];
+  return t.kind === 'patient' && a >= 0 && game.sc.dests[a].etaP > DEADLINE[t.type];
+}
+const glyph = (t) => (t.kind === 'truck' ? '▣' : String(POINTS[t.type]));
+function yardHtml() {
+  const sc = game.sc, seen = new Map();
+  sc.tokens.forEach((t, i) => {
+    if (game.assign[i] >= 0) return;
+    const k = t.kind + t.type;
+    if (!seen.has(k)) seen.set(k, { t, i, n: 0, sel: false });
+    const g = seen.get(k); g.n++;
+    if (selTok === i) g.sel = true;
+  });
+  return [...seen.values()].map(({ t, i, n, sel: s }) => {
+    const id = s ? selTok : i;
+    const sub = t.kind === 'truck' ? 'supply' : `≤${DEADLINE[t.type]} min`;
+    return `<button type="button" class="tok ${s ? 'sel' : ''}" data-tok="${id}" style="--c:${TYPE_COL[t.type]}" aria-pressed="${s}" aria-label="${tokLabel(t)}, ${n} waiting, ${sub}"><span class="dot">${glyph(t)}</span><span class="tl"><b>${tokLabel(t)}</b><small>${sub}${n > 1 ? ' · ×' + n : ''}</small></span></button>`;
+  }).join('');
+}
+function triagePanel() {
+  const sc = game.sc, P_ = $('panel'), done = game.stage === 'done';
+  const sup = new Set();
+  sc.tokens.forEach((t, i) => { const a = game.assign[i]; if (t.kind === 'truck' && a >= 0 && sc.dests[a].etaT != null) sup.add(a + ':' + t.type); });
+  const can = selTok >= 0 ? sc.dests.map((_, k) => game.check(selTok, k).ok) : [];
+  const dests = sc.dests.map((D, k) => {
+    const used = sc.tokens.filter((t, i) => t.kind === 'patient' && game.assign[i] === k).length;
+    const inn = sc.tokens.map((t, i) => (game.assign[i] === k
+      ? `<button type="button" class="pin ${selTok === i ? 'sel' : ''} ${late(i) ? 'late' : ''}" data-tok="${i}" style="--c:${TYPE_COL[t.type]}" aria-label="${tokLabel(t)}${late(i) ? ', arrives late' : ''}. Tap to move.">${glyph(t)}</button>` : '')).join('');
+    const eta = D.etaP == null ? '<b style="color:var(--bad)">Cut off by closed roads</b>'
+      : `Patients ${D.etaP} min · trucks ${D.etaT == null ? 'cut off' : D.etaT + ' min'}`;
+    const needs = D.needs.map((n) => `<span class="need ${sup.has(k + ':' + n) ? 'met' : ''}">${sup.has(k + ':' + n) ? '✓' : 'needs'} ${Wd().truck[n].toLowerCase()}</span>`).join(' ');
+    const acc = D.kind === 'shelter' ? `${Wd().patient.general} only` : 'any group';
+    return `<div class="dest ${D.etaP == null ? 'cut' : ''} ${can[k] ? 'can' : ''}" data-dest="${k}" role="button" tabindex="0" aria-label="Send to ${Wd().dest[k]}">
+      <div class="h"><span>${Wd().dest[k]}</span><span class="beds">${used}/${D.beds} beds</span></div>
+      <div class="m">${eta} · takes ${acc}</div><div class="needs">${needs}</div>${inn ? `<div class="in">${inn}</div>` : ''}</div>`;
+  }).join('');
+  const sent = game.assign.filter((a) => a >= 0).length;
+  $('status').textContent = done ? 'Dispatched' : `${sent} of ${sc.tokens.length} sent`;
+  const yard = yardHtml();
+  P_.innerHTML = `<div class="grab"></div><p class="lead">${selTok >= 0 ? `Now tap where <b>${tokLabel(sc.tokens[selTok])}</b> should go.` : `<b>${Wd().origin}</b> lost power and water. Tap or drag each group to a place that can take it in time. ICU needs power, dialysis needs water.`}</p>
+    <div id="yard" aria-label="Waiting">${yard || '<span class="empty">Everyone has somewhere to go.</span>'}</div>
+    ${dests}
+    <div class="row"><button class="btn" id="dispatch" type="button" ${done ? 'disabled' : ''}>Dispatch</button></div>
+    <p class="fine">Numbers are priority points. All patients here are synthetic.</p>`;
+  P_.querySelectorAll('[data-tok]').forEach((el) => bindTok(el));
+  P_.querySelectorAll('[data-dest]').forEach((el) => {
+    el.addEventListener('click', (ev) => { if (ev.target.closest('[data-tok]')) return; placeAt(+el.getAttribute('data-dest')); });
+    el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); placeAt(+el.getAttribute('data-dest')); } });
+  });
+  $('yard').addEventListener('click', (ev) => { if (!ev.target.closest('[data-tok]') && selTok >= 0) placeAt(-1); });
+  $('dispatch').onclick = dispatch;
+}
+function placeAt(dest) {
+  if (selTok < 0 || game.stage !== 'triage') return;
+  const t = game.sc.tokens[selTok];
+  if (dest >= 0) {
+    const c = game.check(selTok, dest);
+    if (!c.ok) {
+      sound.miss();
+      toast(c.why === 'cut' ? 'No road gets there' : c.why === 'full' ? 'No beds left there' : `${Wd().dest[dest]} cannot take ${tokLabel(t)}`, 'bad');
+      return;
+    }
+  }
+  const r = game.apply([EV.ASSIGN, tds(), selTok, dest + 1]);
+  if (!r) return;
+  if (r.late) { toast(`${tokLabel(t)} will arrive too late`, 'bad'); sound.miss(); }
+  else if (dest >= 0) { toast(`${tokLabel(t)} → ${Wd().dest[dest]}`, 'good'); sound.tap(); }
+  selTok = -1;
+  triagePanel();
+}
+function bindTok(el) {
+  const i = +el.getAttribute('data-tok');
+  let sx = 0, sy = 0, ghost = null, id = -1;
+  el.addEventListener('pointerdown', (e) => {
+    if (game.stage !== 'triage') return;
+    id = e.pointerId; sx = e.clientX; sy = e.clientY;
+    try { el.setPointerCapture(id); } catch {}
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    if (!ghost && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) {
+      ghost = /** @type {HTMLElement} */ (el.cloneNode(true)); ghost.classList.add('ghost'); $('app').appendChild(ghost);
+      selTok = i;
+    }
+    if (ghost) { ghost.style.left = (e.clientX - 40) + 'px'; ghost.style.top = (e.clientY - 22) + 'px'; }
+  });
+  const end = (e) => {
+    if (e.pointerId !== id) return;
+    id = -1;
+    if (ghost) {
+      ghost.remove(); ghost = null;
+      const tgt = document.elementFromPoint(e.clientX, e.clientY);
+      const dest = tgt && tgt.closest('[data-dest]');
+      if (dest) placeAt(+dest.getAttribute('data-dest'));
+      else if (tgt && tgt.closest('#yard')) placeAt(-1);
+      else { selTok = -1; triagePanel(); }
+      e.preventDefault();
+      el._dragged = true;
+    }
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', () => { if (ghost) { ghost.remove(); ghost = null; } id = -1; });
+  el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (el._dragged) { el._dragged = false; return; }
+    selTok = selTok === i ? -1 : i;
+    triagePanel();
+  });
+}
+/** Shortest open path between two nodes (presentation only: where the vehicles drive). */
+function pathNodes(a, b) {
+  const d = game.d, adj = adjacency(d, game.outcome.blocked), prev = d.nodes.map(() => -1), seen = new Set([a]), q = [a];
+  while (q.length) { const u = q.shift(); if (u === b) break; for (const [v] of adj[u]) if (!seen.has(v)) { seen.add(v); prev[v] = u; q.push(v); } }
+  const out = [b]; let u = b;
+  while (u !== a && prev[u] >= 0) { u = prev[u]; out.unshift(u); }
+  return out[0] === a ? out : [a];
+}
+function dispatch() {
+  const r = game.apply([EV.DISPATCH, tds()]);
+  if (!r) return;
+  triagePanel();
+  // vehicles leave the hospital (patients) and the depot (supplies) for each destination
+  const d = game.d, sc = game.sc, vs = [];
+  sc.dests.forEach((D, k) => {
+    const pats = sc.tokens.filter((t, i) => t.kind === 'patient' && game.assign[i] === k).length;
+    const trucks = sc.tokens.filter((t, i) => t.kind === 'truck' && game.assign[i] === k).length;
+    if (pats && D.etaP != null) vs.push({ pts: nodePts(pathNodes(d.hospitals[0].node, D.node)), role: 'ambulance', t0: vs.length * 0.5 });
+    if (trucks && D.etaT != null) vs.push({ pts: nodePts(pathNodes(d.depot.node, D.node)), role: 'truck', t0: vs.length * 0.5 });
+  });
+  world.setConvoy(vs);
+  const best = game.best.score, pct = best ? Math.round((r.score / best) * 100) : 100;
+  const stars = pct >= 95 ? 3 : pct >= 75 ? 2 : 1;
+  const lost = r.rows.filter((x) => game.sc.tokens[x.tok].kind === 'patient' && x.pts === 0);
+  const why = { late: 'arrived too late', stayed: 'stayed behind', 'no-power': 'no power on arrival', 'no-water': 'no water on arrival', full: 'no bed', cut: 'cut off', accepts: 'wrong place' };
+  const lostHtml = lost.length ? `<p>${lost.map((x) => `${tokLabel(game.sc.tokens[x.tok])}: ${why[x.why] || x.why}`).join(' · ')}</p>` : '<p>Every group arrived in time with what it needed.</p>';
+  sound.done();
+  saveLocal();
+  setTimeout(() => showResult(`<div class="kicker">${Wd().stage[3]} complete</div><h2>${r.score} of a possible ${best} points</h2>
+    <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>${lostHtml}`, 'See your summary', finalCard), reduced.matches ? 0 : 1600);
+}
+function shareLink() {
+  const base = /^https?:/.test(location.href) ? location.origin + location.pathname : 'https://brace.game/';
+  return `${base}?seed=${game.seed}${dailyN ? '&daily=1' : ''}`;
+}
+function finalCard() {
+  const s = game.spotStats(), e = game.evac, t = game.triage;
+  const bytes = game.bytes();
+  world.render();
+  let img = '';
+  try { img = shareCard(cv, game, Wd(), dailyN).toDataURL('image/png'); } catch { img = ''; }
+  showResult(`<div class="kicker">${dailyN ? `Daily #${dailyN}` : game.d.name} · district #${game.seed.toString(16)}</div><h2>Your ${Wd().hazard[hazard]} plan</h2>
+    ${img ? `<img class="card-img" src="${img}" alt="Share card with your results">` : ''}
+    <table class="w"><tr><td>Features spotted</td><td>${s.found}/${s.total}</td></tr><tr><td>Label accuracy</td><td>${s.precision}%</td></tr>
+    <tr><td>${Wd().braced} ${Wd().building}s</td><td>${game.braced.size}</td></tr><tr><td>${cap(Wd().building)}s failed</td><td>${game.outcome.collapsed.size}</td></tr>
+    <tr><td>Evacuated in 10 min</td><td>${e.pct}%</td></tr><tr><td>Triage points</td><td>${t.score}/${game.best.score}</td></tr></table>
+    <p>Your ${game.labels.length} labels (${bytes.length} bytes of events) are stored on this device only. They are synthetic demo labels for a generated district.</p>
+    <div class="row"><button class="btn alt" id="fshare" type="button">Copy result</button><button class="btn alt" id="flink" type="button">Copy link</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn alt" id="fexport" type="button">Copy labels JSON</button><button class="btn alt" id="fsame" type="button">Replay</button></div>`,
+  'Play a new district', () => newGame(rndSeed()));
+  $('fshare').onclick = () => copyText(shareText(game, dailyN, shareLink()), 'Result copied');
+  $('flink').onclick = () => copyText(shareLink(), 'Link copied');
+  $('fexport').onclick = () => { $('result').hidden = true; exportLabels(); };
+  $('fsame').onclick = () => { $('result').hidden = true; newGame(game.seed, !!dailyN); };
+}
+async function copyText(txt, ok) {
+  try { await navigator.clipboard.writeText(txt); toast(ok, 'good'); }
+  catch { $('exporttext').value = txt; $('exportsheet').hidden = false; toast('Select all and copy'); }
+}
+function saveLocal() {
+  store.set('brace.last', JSON.stringify({ summary: game.summary(), log: toB64(game.bytes()) }));
+  store.set('brace.labels', JSON.stringify(cocoExport(game)));
+}
+
+// ---------------------------------------------------------------- sheets
+let resultNext = null;
+function showResult(html, btn, next) {
+  $('resultbox').innerHTML = html + `<button class="btn wide" id="resnext" type="button">${btn}</button>`;
+  resultNext = next;
+  $('result').hidden = false;
+  $('resnext').onclick = () => { $('result').hidden = true; const n = resultNext; resultNext = null; if (n) n(); };
+  ann($('resultbox').querySelector('h2')?.textContent || '');
+  $('resnext').focus({ preventScroll: true });
+}
+function exportLabels() {
+  $('exporttext').value = JSON.stringify(game ? cocoExport(game) : JSON.parse(store.get('brace.labels') || '{}'), null, 1);
+  $('exportsheet').hidden = false;
+}
+$('copy').onclick = () => copyText($('exporttext').value, 'Copied');
+document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => { b.closest('.sheet').hidden = true; if (b.closest('#settings')) setPaused(false); }));
+function segs() {
+  const s = $('skinseg'), h = $('hazseg');
+  s.innerHTML = SKINS.map((k) => `<button type="button" data-skin="${k.id}" aria-pressed="${k === skin}">${k.name}</button>`).join('');
+  h.innerHTML = [['quake', 'Earthquake'], ['flood', 'Flood']].map(([id, n]) => `<button type="button" data-haz="${id}" aria-pressed="${id === hazard}">${n}</button>`).join('');
+  s.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => setSkin(b.getAttribute('data-skin'))));
+  h.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { hazard = b.getAttribute('data-haz') === 'flood' ? 'flood' : 'quake'; store.set('brace.hazard', hazard); segs(); toast('Applies to the next district'); }));
+  $('labelinfo').textContent = game ? `${game.labels.length} labels in this district, on this device only.` : 'No labels yet.';
+  $('sndseg').innerHTML = [['off', 'Off'], ['on', 'On']].map(([id, n]) => `<button type="button" data-snd="${id}" aria-pressed="${(id === 'on') === sound.on}">${n}</button>`).join('');
+  $('sndseg').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => setSound(b.getAttribute('data-snd') === 'on')));
+}
+function setSound(v) {
+  sound.set(v); store.set('brace.sound', v ? '1' : '0');
+  $('sbtn').setAttribute('aria-pressed', String(v)); $('sbtn').setAttribute('aria-label', v ? 'Sound on' : 'Sound off');
+  $('sbtn').classList.toggle('on', v);
+  segs();
+  if (v) sound.tap();
+}
+$('sbtn').onclick = () => setSound(!sound.on);
+$('mbtn').onclick = () => { segs(); $('settings').hidden = false; setPaused(true, true); };
+$('export').onclick = () => { $('settings').hidden = true; exportLabels(); };
+$('aboutbtn').onclick = () => { $('about').hidden = false; };
+$('aboutbtn2').onclick = () => { $('settings').hidden = true; $('about').hidden = false; };
+$('newgame').onclick = () => { $('settings').hidden = true; $('intro').hidden = true; newGame(rndSeed()); };
+$('dailybtn').onclick = () => { $('intro').hidden = true; running = true; lastNow = 0; newGame(daily().seed, true); };
+$('begin').onclick = () => { $('intro').hidden = true; running = true; lastNow = 0; dirty(); };
+$('resume').onclick = () => setPaused(false);
+$('pbtn').onclick = () => setPaused(!paused);
+$('finish').onclick = () => { if (game && game.stage === 'spot') endSpot(); };
+function setPaused(v, quiet) {
+  if (!running) return;
+  paused = v;
+  $('pbtn').setAttribute('aria-pressed', String(v));
+  if (!quiet) $('paused').hidden = !v;
+  if (!v) $('paused').hidden = true;
+  ann(v ? 'Paused' : 'Resumed');
+  dirty();
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && running) setPaused(true); });
+addEventListener('keydown', (e) => { if ((e.key === 'p' || e.key === 'P') && running) { e.preventDefault(); setPaused(!paused); } });
+let pinned = Number.parseInt(Q.get('seed') || '', 10);
+function rndSeed() {
+  if (Number.isFinite(pinned) && pinned >= 0) { const s = pinned >>> 0; pinned = NaN; return s; }
+  return (Math.random() * 0xffffffff) >>> 0;           // seed choice only; the sim never calls it
+}
+
+// ---------------------------------------------------------------- camera controls
+const clampCam = (c) => {
+  c.pitch = Math.max(LIMITS.P0 + 0.25, Math.min(LIMITS.P1 - 0.05, c.pitch));
+  c.dist = Math.max(LIMITS.D0 + 10, Math.min(LIMITS.D1 - 50, c.dist));
+  c.tx = Math.max(LIMITS.X0 + 5, Math.min(LIMITS.X0 + LIMITS.XS - 5, c.tx));
+  c.ty = Math.max(LIMITS.X0 + 5, Math.min(LIMITS.X0 + LIMITS.XS - 5, c.ty));
+  return c;
+};
+const nudge = (f) => { const g = { ...(goal || cam) }; f(g); goal = clampCam(g); if (reduced.matches) { cam = goal; goal = null; } dirty(); };
+$('rotl').onclick = () => nudge((g) => { g.yaw -= Math.PI / 4; });
+$('rotr').onclick = () => nudge((g) => { g.yaw += Math.PI / 4; });
+$('zin').onclick = () => nudge((g) => { g.dist /= 1.35; });
+$('zout').onclick = () => nudge((g) => { g.dist *= 1.35; });
+
+// ---------------------------------------------------------------- pointer input
+const ptrs = new Map();
+let gesture = null;
+const tgt = $('ov');
+tgt.addEventListener('pointerdown', (e) => {
+  if (!game || paused) return;
+  try { tgt.setPointerCapture(e.pointerId); } catch {}
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
+  if (ptrs.size === 2) gesture = { kind: 'two', ...twoState(), cam: { ...cam } };
+  else if (ptrs.size === 1) gesture = { kind: 'one', moved: false, cam: { ...cam } };
+  goal = null;
+});
+function twoState() {
+  const [a, b] = [...ptrs.values()];
+  return { d: Math.hypot(a.x - b.x, a.y - b.y), ang: Math.atan2(b.y - a.y, b.x - a.x) };
+}
+tgt.addEventListener('pointermove', (e) => {
+  const p = ptrs.get(e.pointerId);
+  if (!p || !gesture) return;
+  p.x = e.clientX; p.y = e.clientY;
+  const st = game.stage;
+  if (!(st === 'spot' || st === 'score')) { if (Math.hypot(p.x - p.x0, p.y - p.y0) > 10) gesture.moved = true; return; }
+  if (gesture.kind === 'two' && ptrs.size >= 2) {
+    const s = twoState();
+    cam = clampCam({ ...gesture.cam, dist: gesture.cam.dist * (gesture.d / Math.max(20, s.d)), yaw: gesture.cam.yaw - (s.ang - gesture.ang) });
+    gesture.moved = true; dirty();
+  } else if (gesture.kind === 'one') {
+    const dx = p.x - p.x0, dy = p.y - p.y0;
+    if (!gesture.moved && Math.hypot(dx, dy) < 9) return;
+    gesture.moved = true;
+    const mpp = gesture.cam.dist / (1.15 * area().h);
+    const c = gesture.cam, cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
+    const k = 1 / Math.max(0.35, Math.sin(c.pitch));
+    cam = clampCam({ ...c, tx: c.tx + (-dx * cy + dy * sy * k) * mpp, ty: c.ty + (dx * sy + dy * cy * k) * mpp });
+    dirty();
+  }
+});
+const up = (e) => {
+  const p = ptrs.get(e.pointerId);
+  ptrs.delete(e.pointerId);
+  if (!p || !gesture) return;
+  if (gesture.kind === 'one' && !gesture.moved && ptrs.size === 0) tapAt(p.x, p.y);
+  if (ptrs.size === 0) gesture = null;
+};
+tgt.addEventListener('pointerup', up);
+tgt.addEventListener('pointercancel', (e) => { ptrs.delete(e.pointerId); gesture = null; });
+tgt.addEventListener('wheel', (e) => { e.preventDefault(); if (game && (game.stage === 'spot' || game.stage === 'score')) nudge((g) => { g.dist *= e.deltaY > 0 ? 1.12 : 1 / 1.12; }); }, { passive: false });
+
+/** Building under a canvas point: ray against the true building boxes (nearest hit). */
+function pickBuilding(px, py) {
+  const A = area(), B = basis(cam);
+  const u = (px - A.x) / A.w - 0.5, v = 0.5 - (py - A.y) / A.h;
+  const k = 1 / 1.15;
+  const dx = B.fx + (B.rx * u * A.aspect + B.ux * v) * k, dy = B.fy + (B.ry * u * A.aspect + B.uy * v) * k, dz = B.fz + B.uz * v * k;
+  let best = -1, bt = Infinity;
+  for (const b of game.d.buildings) {
+    if (game.outcome && game.outcome.collapsed.has(b.id)) continue;
+    let t0 = 0, t1 = Infinity;
+    for (const [o, dd, lo, hi] of [[B.ex, dx, b.x0, b.x1], [B.ey, dy, b.y0, b.y1], [B.ez, dz, 0, b.h]]) {
+      if (Math.abs(dd) < 1e-9) { if (o < lo || o > hi) { t0 = Infinity; break; } continue; }
+      let a = (lo - o) / dd, c = (hi - o) / dd; if (a > c) [a, c] = [c, a];
+      t0 = Math.max(t0, a); t1 = Math.min(t1, c);
+    }
+    if (t0 <= t1 && t0 < bt) { bt = t0; best = b.id; }
+  }
+  return best;
+}
+function tapAt(x, y) {
+  if (paused || !game || hazardAt >= 0) return;
+  const r = ov.getBoundingClientRect();
+  const px = x - r.left, py = y - r.top;
+  if (game.stage === 'spot') spotTap(px, py);
+  else if (game.stage === 'score' && game.changed) {
+    const b = pickBuilding(px, py);
+    sel = b; scorePanel(); tints(); dirty(); if (b >= 0) sound.tap();
+    if (b >= 0) ann(`${Wd().building} ${b} selected, score ${game.scores()[b].score}`);
+  } else if (game.stage === 'route' && !flow) routeTap(px, py);
+}
+
+// ---------------------------------------------------------------- frame loop
+let needDraw = true;
+function dirty() { needDraw = true; if (!raf) raf = requestAnimationFrame(frame); }
+let fpsT = 0, fpsN = 0, fps = 0;
+function frame(now) {
+  raf = 0;
+  const dt = Math.min(0.1, (now - (lastNow || now)) / 1000); lastNow = now;
+  fpsN++; fpsT += dt; if (fpsT >= 1) { fps = fpsN / fpsT; fpsN = 0; fpsT = 0; }
+  if (game && running && !paused) {
+    if (game.stage === 'spot') {
+      const before = Math.floor(clockMs / 1000);
+      clockMs += dt * 1000;
+      if (Math.floor(clockMs / 1000) !== before) spotHud();
+      if (clockMs >= SPOT_SECONDS * 1000) endSpot();
+    } else clockMs += dt * 1000;
+    if (flow) flowTick(dt);
+  }
+  if (goal) {
+    const k = 1 - Math.pow(0.002, dt);
+    const dyaw = goal.yaw - cam.yaw;
+    cam = { tx: cam.tx + (goal.tx - cam.tx) * k, ty: cam.ty + (goal.ty - cam.ty) * k, yaw: cam.yaw + dyaw * k,
+      pitch: cam.pitch + (goal.pitch - cam.pitch) * k, dist: cam.dist + (goal.dist - cam.dist) * k };
+    if (Math.abs(goal.dist - cam.dist) < 0.5 && Math.abs(dyaw) < 0.002 && Math.abs(goal.tx - cam.tx) < 0.2 && Math.abs(goal.pitch - cam.pitch) < 0.002) { cam = goal; goal = null; }
+  }
+  pulses = pulses.filter((p) => now - p.at < 900);
+  if (game) {
+    world.quiet = reduced.matches;
+    world.frame(paused ? 0 : dt);
+    world.setCam(cam, area(), W, H, world.shake * 0.9);
+    world.render();
+    overlay(now);
+  }
+  needDraw = false;
+  // keep animating: ambient life is part of the look (the loop pauses with the tab)
+  if (!document.hidden) raf = requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- 2D overlay (crisp UI marks over the 3D view)
+function label(txt, x, y, col = '#1d232b', size = 12.5, weight = 700) {
+  const c = octx;
+  c.font = `${weight} ${size}px ${skin.font}`;
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.lineWidth = 4; c.strokeStyle = 'rgba(255,255,255,.94)'; c.lineJoin = 'round'; c.strokeText(txt, x, y);
+  c.fillStyle = col; c.fillText(txt, x, y);
+}
+function pin(x, y, col, ch, r = 11) {
+  const c = octx;
+  c.fillStyle = 'rgba(0,0,0,.18)'; c.beginPath(); c.arc(x, y + 2, r + 1, 0, 7); c.fill();
+  c.fillStyle = col; c.strokeStyle = '#fff'; c.lineWidth = 2.5;
+  c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.stroke();
+  c.fillStyle = '#fff'; c.font = `800 12px ${skin.font}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(ch, x, y + 0.5);
+}
+function overlay(now) {
+  const c = octx, d = game.d, st = game.stage;
+  c.clearRect(0, 0, W, H);
+  if (hazardAt >= 0) return;
+  if (st === 'spot' || st === 'score') {
+    for (const f of d.features) {
+      if (f.change && !game.changed) continue;
+      const [x, y, z] = P(f.x, f.y, f.z);
+      if (z <= 0) continue;
+      const col = CLS_COLOR[f.cls];
+      if (game.found.has(f.id)) {
+        c.strokeStyle = '#fff'; c.lineWidth = 5; c.beginPath(); c.arc(x, y, 12, 0, 7); c.stroke();
+        c.strokeStyle = col; c.lineWidth = 3; c.beginPath(); c.arc(x, y, 12, 0, 7); c.stroke();
+        c.fillStyle = col; c.beginPath(); c.arc(x + 9, y - 9, 5, 0, 7); c.fill();
+      } else if (st === 'score') {
+        c.setLineDash([4, 3]); c.strokeStyle = col; c.lineWidth = 2;
+        c.beginPath(); c.arc(x, y, 11, 0, 7); c.stroke(); c.setLineDash([]);
+      } else if (skin.world.glow) {
+        const k = reduced.matches ? 0.5 : 0.5 + 0.5 * Math.sin(now / 380 + f.id);
+        const r = 10 + 6 * k;
+        const g = c.createRadialGradient(x, y, 1, x, y, r);
+        g.addColorStop(0, 'rgba(255,248,200,.9)'); g.addColorStop(0.45, 'rgba(255,214,102,.45)'); g.addColorStop(1, 'rgba(255,214,102,0)');
+        c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+      }
+    }
+    for (const p of pulses) {
+      const k = (now - p.at) / 900;
+      c.globalAlpha = 1 - k;
+      if (p.r === 'hit') { c.strokeStyle = skin.ui['--good']; c.lineWidth = 3; c.beginPath(); c.arc(p.px, p.py, 12 + 26 * k, 0, 7); c.stroke(); }
+      else if (p.r !== 'repeat') {
+        c.strokeStyle = skin.ui['--bad']; c.lineWidth = 3; const s = 8;
+        c.beginPath(); c.moveTo(p.px - s, p.py - s); c.lineTo(p.px + s, p.py + s); c.moveTo(p.px + s, p.py - s); c.lineTo(p.px - s, p.py + s); c.stroke();
+      }
+      c.globalAlpha = 1;
+    }
+  }
+  if (st === 'score' && game.changed) {
+    const sc = game.scores();
+    for (const b of d.buildings) {
+      const flag = sc[b.id].score >= FLAG_AT, br = game.braced.has(b.id);
+      if (!flag && !br) continue;
+      const [x, y, z] = P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h + 8);
+      if (z <= 0) continue;
+      if (br) pin(x, y, skin.world.braced, '⛨'); else pin(x, y, skin.ui['--bad'], '!');
+    }
+  }
+  if (st === 'route' || st === 'triage' || st === 'done') {
+    const tri = st !== 'route' && !flow;
+    // closed streets
+    if (!tri && game.outcome) for (const eid of game.outcome.blocked) {
+      const e = d.edges[eid], a = d.nodes[e.a], b = d.nodes[e.b];
+      const [x, y, z] = P((a.x + b.x) / 2, (a.y + b.y) / 2, 3);
+      if (z > 0) pin(x, y, skin.ui['--bad'], '✕', 10);
+    }
+    for (const s of d.spaces) {
+      if (tri) continue;
+      const [x, y] = P((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2, 0);
+      const fill = flow ? flow.fill[s.id] : 0;
+      label(Wd().space[s.kind], x, y - 8, skin.ui['--good'], 13);
+      label(`${flow ? fill + ' / ' : 'room for '}${s.cap}`, x, y + 9, skin.ui['--good'], 11.5, 650);
+    }
+    if (st === 'route' && !flow && !game.routes[draftHood]) {
+      const end = draft[draft.length - 1];
+      for (const n of d.nodes) {
+        const [x, y] = P(n.x, n.y, 0);
+        const next = stepEdge(d, game.outcome.blocked, end, n.id) >= 0 && !draft.includes(n.id);
+        if (next) {
+          const k = reduced.matches ? 0 : 0.5 + 0.5 * Math.sin(now / 260);
+          c.fillStyle = 'rgba(255,255,255,.35)'; c.beginPath(); c.arc(x, y, 14 + 4 * k, 0, 7); c.fill();
+        }
+        c.fillStyle = next ? skin.ui['--accent'] : 'rgba(255,255,255,.92)';
+        c.strokeStyle = next ? '#fff' : 'rgba(29,35,43,.55)'; c.lineWidth = 2;
+        c.beginPath(); c.arc(x, y, next ? 10 : 5, 0, 7); c.fill(); c.stroke();
+      }
+    }
+    for (const h of tri ? [] : d.hoods) {
+      const n = d.nodes[h.node], [x, y] = P(n.x, n.y, 0);
+      c.fillStyle = HOOD_COL[h.id]; c.strokeStyle = '#fff'; c.lineWidth = 3;
+      c.beginPath(); c.arc(x, y, 14, 0, 7); c.fill(); c.stroke();
+      c.fillStyle = '#fff'; c.font = `800 13px ${skin.font}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(game.routes[h.id] ? '✓' : String(h.id + 1), x, y + 0.5);
+      label(flow ? `${flow.evac[h.id]}/${h.pop}` : Wd().hoods[h.id], x, y + 26, HOOD_COL[h.id], 12.5);
+    }
+    if (tri) {
+      const marks = [[d.hospitals[0].node, Wd().origin, '+'], [d.hospitals[1].node, Wd().dest[0], '1'], [d.hospitals[2].node, Wd().dest[1], '2'], [d.depot.node, 'Depot', '▣']];
+      const cx = (d.extent.x0 + d.extent.x1) / 2, cy = (d.extent.y0 + d.extent.y1) / 2;
+      for (const [nid, txt, ch] of marks) {
+        const n = d.nodes[nid], [x, y] = P(n.x, n.y, 0);
+        pin(x, y, skin.ui['--accent'], ch);
+        const [lx, ly] = P(n.x + Math.sign(cx - n.x) * 30 * (n.x !== cx ? 1 : 0), n.y + Math.sign(cy - n.y) * 14, 0);
+        label(txt, lx, ly, '#1d232b', 12);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- boot
+document.title = TITLE;
+$('title').textContent = TITLE;
+const d0 = daily();
+$('dailybtn').textContent = `Play daily #${d0.n}`;
+if (store.get('brace.sound') === '1') setSound(true);
+applySkin();
+resize();
+(async () => {
+  try {
+    await newGame(rndSeed());
+    $('loading').hidden = true;
+    $('begin').disabled = false; $('dailybtn').disabled = false;
+    dirty();
+  } catch (e) { console.error(e); $('loading').textContent = 'Could not load the 3D world on this device.'; }
+})();
+
+// test hooks: read-only views of state; tests drive the game through taps
+window.__brace = {
+  game: () => game, cam: () => ({ ...cam }), paused: () => paused, skin: () => skin.id,
+  featureXY: (fid) => { const f = game.d.features[fid]; const [x, y] = P(f.x, f.y, f.z); const r = ov.getBoundingClientRect(); return [x + r.left, y + r.top]; },
+  nodeXY: (id) => { const n = game.d.nodes[id]; const [x, y] = P(n.x, n.y, 0); const r = ov.getBoundingClientRect(); return [x + r.left, y + r.top]; },
+  buildingXY: (bid) => { const b = game.d.buildings[bid]; const [x, y] = P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h); const r = ov.getBoundingClientRect(); return [x + r.left, y + r.top]; },
+  solve: () => solve(game.sc),
+  name: NAME
+};
+window.__braceHD = {
+  ready: () => !!(game && man && $('loading').hidden),
+  manifest: () => man,
+  postManifest: () => (game && game.outcome ? postManifest() : null),
+  scene: () => world.sceneManifest(),
+  fps: () => fps, dpr: () => world.dpr,
+  /** Pose the camera for screenshots: {tx,ty,yaw,pitch,dist} or 'overview'. */
+  pose: (p) => { goal = null; cam = p === 'overview' ? fitCam(game.d, area().aspect, 1.0, 0.5, 0.02, 14) : { ...cam, ...p }; dirty(); },
+  skin: (id) => setSkin(id),
+  look: (st) => world.setLook(st, true),
+  settle: () => { world.frame(0.016); world.setCam(cam, area(), W, H, 0); world.render(); overlay(performance.now()); },
+  kitMeta
+};
+
+if ('serviceWorker' in navigator && import.meta.env.MODE !== 'single' && import.meta.env.PROD && /^https?:/.test(location.protocol)) {
+  addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
