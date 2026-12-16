@@ -4,6 +4,26 @@ Newest first. Append a block when a session ends. See `sessions/README.md`.
 
 ---
 
+## S02a — replay-fidelity probe — 2026-12-16 — status: partial (S02 not frozen)
+
+**Done:** `packages/contract/replay-probe.mjs` plus `test/replay.test.mjs`
+(`node --test packages/contract/test/replay.test.mjs`). Findings appended to
+ADR-002.
+
+**Surprises:** **The shipped telemetry does not replay its own runs.** `main.js`
+steps the sim on raw stick input but records a 5-bit copy. All 20/20 probe runs
+diverge from tick 0, and 19/20 end with a different outcome. If you quantise
+before stepping, replay is bit-exact and the 8 KB budget holds (max 5,536 B).
+
+**Next:** (1) S03 fix: quantise before `sim.step` in both clients, then flip the
+`test.todo`. (2) Run the probe digest on Android WebView and iOS Safari to settle
+cross-engine determinism (trig in sim). (3) Then the schema itself,
+`docs/contracts/telemetry.v1.md`.
+
+**Unblocked:** nothing yet. S02 is not frozen.
+
+---
+
 ## S00c — growth, consent challenge, training pivot — 2026-09-08 — status: complete
 
 **Trigger:** user prompt P005.

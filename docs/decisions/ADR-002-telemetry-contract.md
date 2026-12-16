@@ -58,3 +58,31 @@ budget, with headroom for the derived-metric summary block.
   detail that constitutes the dexterity signal. Downsampling destroys the asset.
 - **Client-side metric extraction only** — cheap on wire, but unauditable,
   untrustworthy, and freezes the metric set forever on day one.
+
+## S02 findings — 2026-12-16 (status unchanged: proposed)
+
+Measured with `packages/contract/replay-probe.mjs` on the unmodified reference
+sim, 20 seeds × 3-minute synthetic analogue runs, Node v22.23.5 (V8):
+
+| Recording discipline | Runs diverging on replay | End-position error | Outcome/found/hits wrong |
+|---|---|---|---|
+| **live** — what `apps/game` and `apps/game3d` ship: sim steps on raw input, Tap records a 5-bit copy | **20/20, from tick 0** | median 4.6, max 17.3 cells | **19/20** |
+| **qfirst** — quantise, then step on exactly what is recorded | 0/20 | 0 (bit-exact) | 0/20 |
+
+Max encoded size in both cases: 5,536 bytes, under the 8 KB budget (C1).
+
+**Consequence:** the shipped clients' telemetry cannot reproduce their own runs,
+even on the same machine. Every run recorded so far is unreplayable. This is a
+contract defect, not a float-portability one, and it is cheap to fix.
+
+**Proposed rule R5 (for ratification at freeze):** *the sim consumes exactly the
+quantised input the contract records.* Quantisation is part of the sim's input
+boundary, not the telemetry layer. Fix belongs to S03 (`main.js`,
+`main3d.js`), not S02.
+
+**Still open, and the original task 1:** cross-engine determinism. The sim uses
+`Math.cos`, `Math.sin` and `Math.hypot`, whose results ECMAScript lets each
+engine approximate differently. The probe prints a golden digest
+(`3b3860d5`, seed 7919, qfirst, V8); it must be reproduced on Android WebView
+and iOS Safari before fixed-point vs pinned-float can be decided. Not tested here:
+only Chromium is available in this environment.

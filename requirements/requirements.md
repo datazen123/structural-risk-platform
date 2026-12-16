@@ -338,3 +338,28 @@ against. A few entries reference discussions that were resolved by research —
   the right stick's own resting position fell in the left zone on a 360px
   phone, the most common Android width.
 
+
+---
+
+> Note, 2026-12-16: ADR-009 cites R-P024, but P019–P024 are not logged in this
+> file. IDs below continue from P025 to avoid collision; the gap is unresolved.
+
+## P025 — 2026-12-16 — Resume at S02
+
+> Project P016: Structural risk + Rubble Run. Use branch main. Read CLAUDE.md, README.md and any HANDOFF file first. Next step: S02: freeze the telemetry contract. This repo is public: never commit personal or client data. Start by telling me in 3 short bullets where it stands, then do the smallest useful step on a new branch.
+
+- R-P025-1 Next step is S02, the telemetry-contract freeze.
+- R-P025-2 Repo is public: never commit personal or client data.
+- R-P025-3 Work proceeds in small steps on a new branch.
+
+## P026 — 2026-12-16 — Publication readiness and target game format
+
+> Let’s start refining this and getting it ready  publication for how you say publishing and then so I wanna do some research on seeing which is a good target ME game or  that’s on social media that’s that everyone knows and then use that type of   make some type of puzzle game or use this as the backend and then see which ways it’s gonna be actually optimal for the ultimate mission of this one as well as the Pacific guardian mission as well
+
+- R-P026-1 Prepare the project for publication.
+- R-P026-2 Research which widely known game format or meme game on social media
+  would make a good target surface, possibly a puzzle game, with this project
+  as the backend (consistent with ADR-009).
+- R-P026-3 Assess which option best serves this project's mission and the
+  "Pacific Guardian" mission. *Pacific Guardian is not defined anywhere in
+  this repo; awaiting definition from the user.*
