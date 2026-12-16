@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
-## [0.2.0] — 2026-12-16 (merge `MERGE_SHA`)
+## [0.2.0] — 2026-12-16 (merge `dadf253`)
 Owner playtest P030: v0.1.0's Spot felt like 5/5 difficulty.
 ### Added
 - 15–20 s tutorial: one risk type (soft storey), 2–3 targets, a close low

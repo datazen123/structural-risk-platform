@@ -10,6 +10,10 @@ P030 (owner playtest of v0.1.0): Spot felt like 5/5 difficulty. Built on
 `feature/brace-adaptive` (a worktree off `e26de9f`) and merged no-ff into
 `claude/hopeful-goodall-dgplvg`. Local tag `brace-v0.2.0` is on the merge;
 tag pushes are refused here, so push it from a machine with tag rights.
+Merge `dadf253`. Measured: single-file bundle 52.4 KB gz (was 42.0),
+deployed first visit 79.3 KB gz. `scripts/test.sh` on the merge: all green.
+Brace logic tests 29/29 and browser tests 11/11; HD unit tests 21/21; HD
+browser tier skipped (no `npm ci` in the worktree).
 
 **What changed:**
 - `apps/brace/src/adapt.js` (pure, integer-only) holds the skill model, round
