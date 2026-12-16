@@ -363,3 +363,35 @@ against. A few entries reference discussions that were resolved by research —
 - R-P026-3 Assess which option best serves this project's mission and the
   "Pacific Guardian" mission. *Pacific Guardian is not defined anywhere in
   this repo; awaiting definition from the user.*
+
+## P027 — 2026-12-16 — Fix every review finding to a publication standard
+
+> Address / fix all findings
+> Make things accurate and fine, major media company, or like a major authority would refine it
+
+- R-P027-1 Fix every finding from the 2026-12-16 review, verifying each first;
+  a finding that proves wrong is reported, not "fixed".
+- R-P027-2 Public copy meets the standard of a major newsroom or public
+  authority: every claim accurate, sourced or marked `[UNVERIFIED]`, plain and
+  neutral wording, nothing overstated.
+- R-P027-3 Shipped clients step the sim on exactly the input they record (R5);
+  the replay `test.todo` becomes a real test of the shipped path.
+- R-P027-4 game3d gets a working service worker and real app icons.
+- R-P027-5 Public pages drop internal codenames, say interiors are simulated,
+  describe controls accurately, and state that runs stay on the device.
+- R-P027-6 Code gets a licence (MIT chosen as a default the owner can change).
+- R-P027-7 Social/search metadata and an honest preview image.
+- R-P027-8 CI covers game3d: payload budget, layout invariant, replay tests.
+- R-P027-9 Deployment to Cloudflare Pages is reproducible from the repo.
+- R-P027-10 Accessibility: zoom allowed, real pause, reduced motion, live
+  announcements, labelled canvas.
+- R-P027-11 3D browser tests at phone sizes.
+- R-P027-12 ADR-008 records the 3D renderer decision already made.
+- R-P027-13 Cross-engine determinism and rubble legibility (D3) are recorded
+  as open, not overreached.
+
+> Note, 2026-12-16: P019–P024 are still absent from this file (confirmed by
+> search; ADR-009 cites R-P024). They are not reconstructed here because the
+> raw prompts are not in this repository. The private verbatim log
+> `requirements/user-prompts.md` is gitignored (S00e) and was not present in
+> this working copy, so P027 is recorded here only.

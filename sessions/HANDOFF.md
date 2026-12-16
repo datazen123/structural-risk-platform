@@ -4,6 +4,53 @@ Newest first. Append a block when a session ends. See `sessions/README.md`.
 
 ---
 
+## S03d — publication hardening — 2026-12-16 — status: complete (not deployed)
+
+Fixes every finding of the 2026-12-16 review (P027). Branch
+`claude/hopeful-goodall-dgplvg`, built on S02a.
+
+**Replay defect fixed (S02a next-step 1).** Both clients now call
+`recordStep()` in `apps/game/src/tele.js`: quantise, record, step on the
+quantised value. Probe `shipped` mode: **0/20 runs diverge** (was 20/20). The
+`test.todo` is now a real test plus a static guard that neither `main.js` nor
+`main3d.js` steps or records outside `recordStep`. ADR-002 stays proposed. Runs
+recorded by earlier builds remain unreplayable.
+
+**game3d made publishable.** Service worker (`apps/game3d/sw.js`; versioned,
+caches the shared `../game/src` modules) — the live site currently serves
+`index.html` for `/sw.js`, so registration fails there until redeployed. Icons
+192/512, `robots.txt`, OG/Twitter meta, `og.png` rendered from a real in-game
+frame (`scripts/make-og.mjs`). Copy: no codename, interiors stated as
+simulated, NO GAP sentence corrected, "runs stay on this device". Accessibility:
+zoom allowed, pause (button + P, auto on tab hide) that stops sim and battery,
+live region, reduced-motion pulses, labelled canvas, intro no longer clips on
+short screens. 2D client got the same copy, zoom, canvas-label and motion fixes
+but **not** the pause button or live region.
+
+**Measured 2026-12-16:** 3D bundle 18.6 KB gz; 2D 16.3 KB gz; deployed 3D
+first visit (SW shell incl. icons) 56.4 KB gz. `scripts/test.sh`: logic 15/15,
+replay 6/6, 3D browser 4/4 (Chromium 390x844, 360x800). Dist verified in
+Chromium under its CSP with no console errors.
+
+**Deploy (owner, not done):** `./scripts/build-pages.sh && npx wrangler pages
+deploy dist --project-name rubble-run --branch main` — project name inferred
+from the hostname; confirm first.
+
+**Open:**
+- **Cross-engine determinism.** Unchanged on purpose. The sim's
+  `Math.sin/cos/hypot` are implementation-approximated in ECMAScript; replacing
+  them changes every trajectory and the golden digest, and should follow
+  measurement, not precede it. Compare on Android WebView and iOS Safari:
+  `node packages/contract/replay-probe.mjs` prints **`3b3860d5`** (seed 7919,
+  qfirst = shipped path, 3-minute run, V8 / Node v22.23.5). Same digest
+  elsewhere → keep floats; different → S02 picks fixed-point or a pinned trig.
+- **Rubble legibility (D3)** not attempted; L-effort research.
+- ADR-002 and ADR-004 still proposed; P019–P024 still missing from the log.
+- Licence: MIT on code is a default; docs/research text unlicensed.
+- 2D browser test (`apps/game/test/dom.test.js`) still not wired into CI.
+
+---
+
 ## S02a — replay-fidelity probe — 2026-12-16 — status: partial (S02 not frozen)
 
 **Done:** `packages/contract/replay-probe.mjs` plus `test/replay.test.mjs`
