@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# All automated tests for both clients (2D apps/game, 3D apps/game3d).
+# All automated tests: Rubble Run (2D apps/game, 3D apps/game3d) and Brace (apps/brace).
 #   ./scripts/test.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "== logic tests =="
 node --test apps/game/test/logic.test.mjs
+
+echo
+echo
+echo "== Brace logic, scoring, flow, triage, telemetry replay =="
+node --test apps/brace/test/logic.test.mjs
 
 echo
 echo "== replay fidelity (ADR-002, R5: shipped path must replay bit-exactly) =="
@@ -40,11 +45,43 @@ printf "   deployed first visit (sw shell, %d files): %.1f KB gz\n" "$(echo $SHE
 [ "$TOTAL" -lt 204800 ] || { echo "   FAIL: over 200 KB"; exit 1; }
 
 echo
+echo "== Brace payload budget (C1: 200 KB gz) =="
+python3 scripts/bundle-brace.py >/dev/null
+SIZE=$(gzip -9 -c dist-brace-single/index.html | wc -c)
+printf "   single-file bundle: %.1f KB gz  (%.1f%% of budget)\n" "$(echo "$SIZE/1024" | bc -l)" "$(echo "$SIZE/2048" | bc -l)"
+[ "$SIZE" -lt 204800 ] || { echo "   FAIL: over 200 KB"; exit 1; }
+SHELL=$(python3 - <<'PYSH'
+import re, os
+src = open('apps/brace/sw.js').read()
+files = re.findall(r"'(\.\.?/[^']*)'", src[src.index('SHELL'):src.index('];')])
+print(' '.join(os.path.normpath(os.path.join('apps/brace', f if not f.endswith('/') else f + 'index.html')) for f in files))
+PYSH
+)
+TOTAL=0; for f in $SHELL; do TOTAL=$((TOTAL + $(gzip -9 -c "$f" | wc -c))); done
+printf "   deployed first visit (sw shell, %d files): %.1f KB gz\n" "$(echo $SHELL | wc -w)" "$(echo "$TOTAL/1024" | bc -l)"
+[ "$TOTAL" -lt 204800 ] || { echo "   FAIL: over 200 KB"; exit 1; }
+# every module main.js can reach must be in the sw shell, or offline breaks
+python3 - <<'PYSW'
+import re, sys
+sw = open('apps/brace/sw.js').read()
+seen, todo = set(), ['apps/brace/src/main.js']
+while todo:
+    f = todo.pop()
+    if f in seen: continue
+    seen.add(f)
+    for m in re.findall(r"from '(\.[^']+)'", open(f).read()):
+        import os; todo.append(os.path.normpath(os.path.join(os.path.dirname(f), m)))
+missing = [f for f in seen if ("'./src/" + f.split('/src/')[-1] + "'") not in sw and ("'../game/src/" + f.split('/src/')[-1] + "'") not in sw]
+if missing: sys.exit('   FAIL: not precached by sw.js: ' + ', '.join(missing))
+print(f'   ok: sw.js precaches all {len(seen)} modules')
+PYSW
+
+echo
 echo "== layout invariants =="
 python3 - <<'PYCHK'
 import re, sys
 bad = False
-for page in ('apps/game/index.html', 'apps/game3d/index.html'):
+for page in ('apps/game/index.html', 'apps/game3d/index.html', 'apps/brace/index.html'):
     css = open(page).read()
     css = css[css.index('<style>'):css.index('</style>')]
     css = re.sub(r'/\*.*?\*/', '', css, flags=re.S)    # comments are not rules
@@ -63,6 +100,9 @@ echo
 echo "== browser tests (3D, headless Chromium at 390x844 and 360x800) =="
 if node -e "try{require('playwright')}catch{require(require('child_process').execSync('npm root -g').toString().trim()+'/playwright')}" 2>/dev/null; then
   node --test apps/game3d/test/browser.test.mjs
+  echo
+  echo "== browser tests (Brace: every stage by touch, skins, pause, offline, single-file bundle) =="
+  node --test apps/brace/test/browser.test.mjs
 else
   echo "   SKIPPED: playwright not installed. Install it to run apps/game3d/test/."
 fi
