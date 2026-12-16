@@ -2,7 +2,7 @@
 // pure sim (apps/brace/src), imported unchanged: same seed + same events =
 // same score in either version (ADR-010, ADR-011). This file only turns
 // touches into the same quantised events and shows the result in 3D.
-import { Game, SPOT_SECONDS, BRACES } from '../../brace/src/game.js';
+import { Game, BRACES } from '../../brace/src/game.js';
 import { fitCam, heatColor } from '../../brace/src/view.js';
 import { quantCam, quantTap, basis, project, NEAR, LIMITS } from '../../brace/src/cam.js';
 import { EV, cocoExport, toB64 } from '../../brace/src/tele.js';
@@ -12,6 +12,10 @@ import { Flow, stepEdge } from '../../brace/src/evac.js';
 import { DEADLINE, POINTS, solve } from '../../brace/src/triage.js';
 import { adjacency } from '../../brace/src/district.js';
 import { NAME, TITLE } from '../../brace/src/config.js';
+import { revealModel } from '../../brace/src/reveal.js';
+import { nextRoundConfig, updateSkill, planRound, frameCam, roundBytes, roundSeed, tutorialSeed,
+  loadSkill, saveSkill, newSkill, listOf, INTRO_ORDER } from '../../brace/src/adapt.js';
+import { Deck, riskBar, weightsDiagram, featChip, deckStyles } from '../../brace/src/deck.js';
 import { compose } from './world/compose.js';
 import { autofix } from '../../../tools/worldlint/rules.mjs';
 import { World } from './render/world.js';
@@ -49,6 +53,14 @@ let autoplaying = false;
 let pulses = [], flow = null, flowAcc = 0, raf = 0, hazardAt = -1, dailyN = 0;
 const inset = { top: 0, bottom: 0 };
 let W = 390, H = 844;
+/** the quake reveal (P031, shared model and deck with the MVP): { m, card, mode } while open */
+let rv = null;
+// adaptive Spot rounds (shared adapt.js, the MVP's v0.2.0 onboarding): the skill persists across sessions
+let skill = loadSkill(store.get('brace.skill'));
+/** client round clock { at, last, wrong, auto } and the hint flash { fid, until } */
+let rs = null, flash = null, flashes = 0;
+/** rendered-state manifest: outcome markers drawn in the last frame (test hook, ux-principles.md) */
+let markers = [];
 
 const ann = (msg) => { const el = $('live'); el.textContent = ''; setTimeout(() => { el.textContent = msg; }, 30); };
 let toastT = 0;
@@ -140,8 +152,12 @@ const lookStage = () => (game.stage === 'done' ? 'triage' : game.stage);
 // ---------------------------------------------------------------- game flow
 async function newGame(seed, isDaily = false) {
   dailyN = isDaily ? daily().n : 0;
+  // a first-time player needs a district whose tutorial frame is close and clear (not for the shared daily seed)
+  if (!skill.intro && !isDaily) seed = tutorialSeed(seed);
   game = new Game(seed, { hazard, skin: SKINS.indexOf(skin) });
+  rs = null; flash = null;
   clockMs = 0; sel = -1; draft = []; draftHood = 0; selTok = -1; flow = null; pulses = []; hazardAt = -1;
+  if (rv) { rv = null; deck.close(); $('calls').innerHTML = ''; }
   world.setConvoy([]); world.setCrowd([]);
   layout();
   const A = area();
@@ -150,13 +166,15 @@ async function newGame(seed, isDaily = false) {
   goal = null;
   running = $('intro').hidden; paused = false;
   await rebuild();
+  buildTools();
   renderStage();
-  ann(`${Wd().stage[0]}: find risky features. ${game.d.features.length} to find.`);
+  if (running) startRound();
 }
 function insetFor(stage) {
   const top = 64;
   if (stage === 'spot') return { top, bottom: ($('tools').offsetHeight || 150) };
   if (stage === 'triage') return { top, bottom: Math.round(H * 0.6) };
+  if (stage === 'route' && rv) return { top, bottom: deck.height || 250 };
   return { top, bottom: Math.min(Math.round(H * 0.46), $('panel').offsetHeight || 260) };
 }
 function layout() {
@@ -165,7 +183,7 @@ function layout() {
   const ins = insetFor(st === 'done' ? 'route' : st);
   inset.top = ins.top; inset.bottom = ins.bottom;
   $('camctl').style.bottom = (ins.bottom + 10) + 'px';
-  if ((st === 'route' || st === 'triage' || st === 'done') && hazardAt < 0 && !flow) frameTop(true);
+  if (((st === 'route' && !rv) || st === 'triage' || st === 'done') && hazardAt < 0 && !flow) frameTop(true);
 }
 function frameTop(instant) {
   const c = fitCam(game.d, area().aspect, 1.12, 0.18, 0.06, 18);
@@ -176,11 +194,18 @@ function renderStage() {
   const idx = { spot: 0, score: 1, route: 2, triage: 3, done: 3 }[st];
   $('stagenum').textContent = String(idx + 1);
   $('stagename').textContent = Wd().stage[idx];
+  $('lvl').innerHTML = st === 'spot' ? pips(skill.level) : '';
   document.querySelectorAll('#dots i').forEach((e, k) => { e.className = k < idx ? 'done' : k === idx ? 'on' : ''; });
   $('tools').hidden = st !== 'spot';
   $('camctl').hidden = !(st === 'spot' || st === 'score');
-  $('panel').hidden = st === 'spot';
+  $('panel').hidden = st === 'spot' || (st === 'route' && !!rv);
   $('clock').textContent = '';
+  if (st === 'route' && rv) {
+    $('stagename').textContent = cap(Wd().hazard[hazard]);
+    $('status').innerHTML = revealChip();
+    world.setLook(lookStage()); layout(); tints(); refreshRibbons(); dirty();
+    return;
+  }
   if (st === 'spot') spotHud();
   if (st === 'score') scorePanel();
   if (st === 'route') routePanel();
@@ -190,25 +215,112 @@ function renderStage() {
   dirty();
 }
 
-// ---------------------------------------------------------------- SPOT
+// ---------------------------------------------------------------- SPOT (adaptive rounds)
 /**
- * THE SEAM for the adaptive Spot round (tutorial, one category at a time,
- * difficulty from a skill model; branch feature/brace-adaptive). HD never
- * decides what a round asks for: it asks the shared sim here and renders the
- * answer. Until the sim exposes a round config, every class is asked at once
- * (the MVP's current behaviour). Expected shape: { classes: number[], hint?: string }.
+ * THE SEAM for the adaptive Spot round. HD never decides what a round asks
+ * for: the shared sim (game.roundConfig(), planned by apps/brace/src/adapt.js
+ * from the persisted skill) answers, and HD renders it. Shape:
+ * { classes: number[], news: number[], level? }.
  */
 export function spotRoundConfig() {
-  if (game && typeof game.roundConfig === 'function') return game.roundConfig();
-  return { classes: [0, 1, 2, 3, 4] };
+  if (game && game.round) return game.roundConfig();
+  // between rounds: the types the player has been taught (soft storey first)
+  const taught = INTRO_ORDER.filter((k) => skill.intro & (1 << k));
+  return { classes: taught.length ? taught.sort((a, b) => a - b) : [INTRO_ORDER[0]], news: [] };
+}
+const pips = (L) => `<span class="pips" role="img" aria-label="Level ${L} of 5">${[1, 2, 3, 4, 5].map((k) => `<i class="${k <= L ? 'on' : ''}"></i>`).join('')}</span>`;
+function startRound() {
+  if (!game || game.stage !== 'spot' || game.inRound) return;
+  const cfg = nextRoundConfig(skill, roundSeed(game.seed, game.rounds.length));
+  const R = game.apply([EV.ROUND, tds(), ...roundBytes(cfg, skill)]);
+  if (!R) { surveyed(); return; }
+  const cats = listOf(cfg.cats), news = listOf(cfg.news);
+  tool = news.length ? news[0] : cats[0];
+  rs = { at: clockMs, last: clockMs, wrong: 0, auto: 0 };
+  pulses = [];
+  buildTools(); spotHud();
+  // soft storeys are a ground-floor cue: look from lower so the open floor reads
+  const low = R.targets.some((x) => game.d.features[x].cls === 2);
+  const c = clampCam(frameCam(R.focus, area().aspect, low ? 0.74 : 0.95));
+  if (R.i === 0 || reduced.matches) { cam = c; goal = null; } else goal = c;
+  coach(news.length ? `New: ${Wd().feature[news[0]]}. ${Wd().coach[news[0]]}.` : `Round ${R.i + 1}. Find ${R.targets.length}: ${cats.map((k) => Wd().feature[k].toLowerCase()).join(', ')}.`, !!news.length);
+  for (const k of news) { const fid = R.targets.find((x) => game.d.features[x].cls === k); if (fid != null) giveHint(fid, 0); }
+  dirty();
+}
+let coachT = 0;
+function coach(msg, isNew) {
+  const el = $('coach');
+  el.innerHTML = `${isNew ? '<span class="new">New</span>' : ''}<span>${msg.replace(/^New: /, '')}</span>`;
+  el.hidden = false; clearTimeout(coachT);
+  coachT = setTimeout(() => { el.hidden = true; }, 4200);
+  ann(msg);
+}
+/** Flash one example: a DOM ring over the feature and a burst in the 3D world. */
+function giveHint(fid, why) {
+  if (!game.apply([EV.HINT, tds(), fid, why])) return;
+  flash = { fid, until: 0 };          // the 1.2 s starts once the camera has settled
+  if (why) { rs.auto++; toast(`Hint: one ${Wd().feature[game.d.features[fid].cls].toLowerCase()} is flashing`); }
+  dirty();
+}
+function autoHint(why) {
+  const R = game.round, cfg = R.cfg;
+  if (!rs || rs.auto >= cfg.hints) return;
+  const open = R.targets.filter((x) => !game.found.has(x));
+  const fid = open.find((x) => !R.hints.some((h) => h.fid === x)) ?? open[0];
+  if (fid == null) return;
+  if (!listOf(cfg.cats).includes(tool) || game.d.features[fid].cls !== tool) { tool = game.d.features[fid].cls; buildTools(); }
+  giveHint(fid, why);
+  rs.last = clockMs; rs.wrong = 0;
+}
+function endRound(why) {
+  if (!game.inRound) return;
+  game.apply([EV.END_ROUND, tds(), why]);
+  roundOver();
+}
+function roundOver() {
+  const rep = game.roundReport(), before = skill;
+  skill = updateSkill(skill, rep);
+  store.set('brace.skill', saveSkill(skill));
+  rs = null; flash = null; $('coach').hidden = true;
+  spotHud(); buildTools(); dirty();
+  $('lvl').innerHTML = pips(skill.level);
+  const n = rep.targets.length, found = rep.targets.filter((x) => x.at >= 0).length, done = rep.why === 'complete';
+  const L = skill.level;
+  const nextCfg = nextRoundConfig(skill, roundSeed(game.seed, game.rounds.length));
+  const canNext = !!planRound(game.d, nextCfg, game.found, roundSeed(game.seed, game.rounds.length));
+  const newNext = canNext ? listOf(nextCfg.news) : [];
+  const stars = done && !rep.autoHints && !rep.wrong.length ? 3 : done ? 2 : found ? 1 : 0;
+  if (done) sound.done();
+  const lvl = L > before.level ? `<div class="lvlup">Level up! ${pips(L)} <b>Level ${L}</b></div>` : `<div class="lvl">${pips(L)} Level ${L} of 5</div>`;
+  const next = newNext.length ? `<p>Next round adds <b>${newNext.map((k) => Wd().feature[k].toLowerCase()).join(' and ')}</b>.</p>`
+    : !canNext ? '<p>Nothing left here at your level. Time to score the block.</p>'
+    : found < n ? '<p>Missed ones show as dashed rings. Next round gives more help.</p>' : '';
+  const toBlock = canNext && (game.rounds.length >= 3 || skill.intro === 31) ? '<button class="btn alt wide" id="toblock" type="button">Continue to the block</button>' : '';
+  showResult(`${done ? '<div class="burst" aria-hidden="true">✓</div>' : ''}<div class="kicker">Round ${rep.i + 1} ${done ? 'complete' : rep.why === 'timeout' ? '· time is up' : 'over'}</div>
+    <h2>${done ? (rep.i === 0 ? 'You spotted them all!' : `All ${n} found`) : `${found} of ${n} found`}</h2>
+    <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
+    <p class="secs">Time ${(rep.dur / 10).toFixed(1)} s${rep.autoHints ? ` · ${rep.autoHints} hint${rep.autoHints > 1 ? 's' : ''}` : ''}</p>
+    ${lvl}${next}${toBlock}`, canNext ? 'Next round' : 'Continue to the block', () => { if (canNext) startRound(); else endSpot(); });
+  const tb = document.getElementById('toblock');
+  if (tb) tb.onclick = () => { $('result').hidden = true; resultNext = null; endSpot(); };
+}
+function surveyed() {
+  showResult(`<div class="kicker">${Wd().stage[0]}</div><h2>District surveyed</h2><p>Nothing left to find here at your level.</p>`, 'Continue to the block', () => endSpot());
 }
 function buildTools() {
   const row = $('toolrow');
   row.innerHTML = '';
   const round = spotRoundConfig();
-  if (!round.classes.includes(tool)) tool = round.classes[0];
+  const shown = round.classes;
+  if (!shown.includes(tool)) tool = shown[0];
+  row.style.gridTemplateColumns = `repeat(${shown.length},1fr)`;
+  row.classList.toggle('one', shown.length === 1);
+  const R = game && game.round;
+  const locked = 5 - INTRO_ORDER.filter((k) => skill.intro & (1 << k) || (R && R.cfg.news & (1 << k))).length;
+  $('locks').hidden = !locked;
+  $('locks').innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> ${locked} more risk type${locked === 1 ? '' : 's'} unlock as you play`;
   Wd().feature.forEach((name, k) => {
-    if (!round.classes.includes(k)) return;
+    if (!shown.includes(k)) return;
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'tool'; b.id = 'tool' + k;
     b.style.setProperty('--c', CLS_COLOR[k]);
@@ -217,17 +329,22 @@ function buildTools() {
     b.addEventListener('click', () => { tool = k; sound.tap(); buildTools(); });
     row.appendChild(b);
   });
-  $('hint').innerHTML = `<span class="hdot" style="background:${CLS_COLOR[tool]}"></span><span><b>${Wd().feature[tool]}:</b> ${Wd().featureHint[tool]}. Tap it.</span>`;
+  $('hint').innerHTML = `<span class="hdot" style="background:${CLS_COLOR[tool]}"></span><span><b>${Wd().feature[tool]}:</b> ${Wd().coach[tool]}. Tap one.</span>`;
 }
 function spotHud() {
-  const s = game.spotStats();
-  $('status').textContent = `${s.found} of ${s.total} found · ${s.taps} taps`;
-  const left = Math.max(0, SPOT_SECONDS - Math.floor(clockMs / 1000));
+  const R = game.round;
+  $('finish').textContent = game.inRound ? 'End round' : 'Finish';
+  if (!R) { $('status').textContent = 'Get ready'; $('clock').textContent = ''; $('prog').style.width = '0'; return; }
+  const st = game.roundStats();
+  $('status').textContent = `Round ${R.i + 1} · ${st.found} of ${st.total} found`;
+  $('prog').style.width = Math.round((st.found / Math.max(1, st.total)) * 100) + '%';
+  if (!game.inRound || !rs) { $('clock').textContent = ''; return; }
+  const left = Math.max(0, R.cfg.timer - Math.floor((clockMs - rs.at) / 1000));
   $('clock').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   $('clock').className = left <= 10 ? 'low' : '';
-  $('prog').style.width = Math.round((s.found / Math.max(1, s.total)) * 100) + '%';
 }
 function spotTap(px, py) {
+  if (!game.inRound) return;
   const A = area();
   const u = (px - A.x) / A.w, v = (py - A.y) / A.h;
   if (u < 0 || u > 1 || v < 0 || v > 1) return;
@@ -237,37 +354,71 @@ function spotTap(px, py) {
   const nm = Wd().feature[tool];
   pulses.push({ px, py, at: performance.now(), r: r.result, fid: r.fid });
   if (r.result === 'hit') {
-    const f = game.d.features[r.fid];
+    const f = game.d.features[r.fid], st = game.roundStats(), more = st.total - st.found;
     world.burst(f.x, f.y, f.z, CLS_COLOR[f.cls], 22); sound.hit();
-    toast(`${nm}: found!`, 'good');
+    toast(more > 0 ? `${nm}: found! ${more} to go` : `${nm}: found!`, 'good');
+    rs.last = clockMs; rs.wrong = 0;
+    if (flash && flash.fid === r.fid) flash = null;
   } else if (r.result === 'repeat') { toast('Already labelled'); sound.tap(); }
   else {
     sound.miss();
     if (r.result === 'wrong') toast(`Something is there, but not a ${nm.toLowerCase()}`, 'bad');
     else toast(r.bid >= 0 ? `No ${nm.toLowerCase()} on that ${Wd().building}` : 'Nothing there', 'bad');
+    if (++rs.wrong >= game.round.cfg.wrong) autoHint(2);
   }
-  const s = game.spotStats();
   spotHud();
-  if (s.found === s.total) endSpot();
+  if (r.done) { if (autoplaying || reduced.matches) roundOver(); else setTimeout(roundOver, 450); }   // let the hit burst land first
   dirty();
 }
 function endSpot() {
   if (game.stage !== 'spot') return;
+  const open = game.inRound;
   game.apply([EV.END_SPOT, tds()]);
+  if (open) { skill = updateSkill(skill, game.roundReport()); store.set('brace.skill', saveSkill(skill)); }
+  rs = null; flash = null; $('coach').hidden = true;
   const s = game.spotStats();
-  const stars = s.recall >= 80 && s.precision >= 80 ? 3 : s.recall >= 50 ? 2 : 1;
   sound.done();
-  showResult(`<div class="kicker">${Wd().stage[0]} complete</div><h2>You found ${s.found} of ${s.total}</h2>
-    <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
-    <dl class="stat"><div><dt>Found (recall)</dt><dd>${s.recall}%</dd></div><div><dt>Accurate (precision)</dt><dd>${s.precision}%</dd></div></dl>
-    <p>Missed features now show as dashed rings. Every tap was saved as a label on this device.</p>`,
-  'Next: score the blocks', () => { renderStage(); });
+  showResult(`<div class="kicker">${Wd().stage[0]} complete</div><h2>You spotted ${s.found} of ${s.total} in this district</h2>
+    <dl class="stat"><div><dt>Rounds</dt><dd>${game.rounds.length}</dd></div><div><dt>Accurate (precision)</dt><dd>${s.precision}%</dd></div></dl>
+    <p>Dashed rings: not found yet. Every tap is a label, kept on this device.</p>`,
+  'Next: score the blocks', () => {
+    renderStage();
+    const f = fitCam(game.d, area().aspect, 0.86, cam.yaw, 0);
+    goal = clampCam({ ...f, dist: f.dist * 0.8 });
+    if (reduced.matches) { cam = goal; goal = null; }
+    dirty();
+  });
+}
+/** The hint ring sits over the feature (DOM: crisp and testable); static under reduced motion. */
+function placeFlash(now) {
+  const el = $('flash');
+  if (flash && !flash.until && !goal) {
+    flash.until = now + 1200;
+    const f = game.d.features[flash.fid];
+    world.burst(f.x, f.y, f.z, CLS_COLOR[f.cls], 26);     // and a sparkle in the 3D world
+    flashes++;
+  }
+  // 1.2 s and at least 10 drawn frames: a slow first frame (shader compile) must not eat the hint
+  if (flash && flash.until && now > flash.until && (flash.frames || 0) >= 10) flash = null;
+  if (!flash || !flash.until || !game || game.stage !== 'spot') { if (!el.hidden) el.hidden = true; return; }
+  flash.frames = (flash.frames || 0) + 1;
+  const f = game.d.features[flash.fid], [x, y, z] = P(f.x, f.y, f.z);
+  if (z <= 0) { el.hidden = true; return; }
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  el.style.setProperty('--c', CLS_COLOR[f.cls]);
+  if (el.hidden) el.hidden = false;
 }
 
 // ---------------------------------------------------------------- SCORE
 function tints() {
   if (!game) return;
   const st = game.stage;
+  if (st === 'route' && rv) {
+    // the heat map of true risk (after) or of what the player knew (before)
+    const sc = rv.mode === 'before' ? rv.m.known : rv.m.risk, m = new Map();
+    for (const b of game.d.buildings) m.set(b.id, [heatColor(skin, sc[b.id]), 0.62]);
+    world.setTint(m); return;
+  }
   if (st !== 'score' || !game.changed) { world.setTint(sel >= 0 && st === 'score' ? new Map([[sel, [skin.ui['--accent'], 0.35]]]) : null); return; }
   const sc = game.scores(), m = new Map();
   for (const b of game.d.buildings) m.set(b.id, [b.id === sel ? skin.ui['--accent'] : heatColor(skin, sc[b.id].score), b.id === sel ? 0.55 : 0.62]);
@@ -281,7 +432,10 @@ function scorePanel() {
   if (!game.changed) {
     const c = game.change, b = game.d.buildings[c.bid];
     $('status').textContent = 'New imagery arrived';
-    P_.innerHTML = `<div class="grab"></div><h2>Something changed</h2><div class="card">New imagery shows a <b>${Wd().feature[0].toLowerCase()}</b> added to ${Wd().building} ${b.id} since your survey. Scores re-run whenever a ${Wd().building} changes.</div>
+    const kn = game.scores()[b.id], parts = kn.parts.map(([cls, pts]) => ({ cls, pts }));
+    P_.innerHTML = `<div class="grab"></div><h2>New imagery: ${Wd().building} ${b.id} changed</h2><div class="card">
+      <div class="chg"><span class="chgk">Before</span>${riskBar(base(b), parts, kn.score)}</div>
+      <div class="chg"><span class="chgk" style="color:${CLS_COLOR[0]}">${icon(0, 18)} +${WEIGHTS[0]}</span>${riskBar(base(b), [...parts, { cls: 0, pts: WEIGHTS[0] }], Math.min(100, kn.score + WEIGHTS[0]))}</div></div>
       ${legend}<div class="row"><button class="btn" id="ack" type="button">Update the map</button></div>`;
     $('ack').onclick = () => {
       const r = game.apply([EV.ACK, tds()]);
@@ -297,13 +451,14 @@ function scorePanel() {
     return;
   }
   $('status').textContent = `${BRACES - game.braced.size} of ${BRACES} braces left`;
-  let selHtml = `<p>Colours show each ${Wd().building}'s score. Tap a ${Wd().building} to see why, then brace up to ${BRACES} before the ${Wd().hazard[hazard]}.</p>`;
+  let selHtml = `<p>Tap a ${Wd().building} to see why it scores. Brace up to ${BRACES}.</p>`;
   if (sel >= 0) {
     const b = game.d.buildings[sel], s = game.scores()[sel];
-    const parts = s.parts.map(([c, p]) => `${Wd().feature[c]} +${p}`).join(' · ');
     const on = game.braced.has(sel), hosp = b.use === 'hospital';
-    selHtml = `<div class="card"><div class="row" style="justify-content:space-between"><b>${hosp ? Wd().origin : cap(Wd().building) + ' ' + b.id}</b><span class="tag ${s.score >= FLAG_AT ? 'hi' : ''}">Score ${s.score}</span></div>
-      <div class="sub">Height ${b.storeys + (b.added ? 1 : 0)} storeys +${base(b)}${parts ? ' · ' + parts : ' · nothing spotted'}<br>${screening(s.score)}</div>
+    selHtml = `<div class="card"><div class="row" style="justify-content:space-between"><b>${hosp ? Wd().origin : cap(Wd().building) + ' ' + b.id}</b><span class="tag">${b.storeys + (b.added ? 1 : 0)} storeys</span></div>
+      <div class="exrow">${s.parts.length ? s.parts.map(([c]) => featChip({ cls: c, spotted: true }, Wd())).join('') : '<span class="tag">Nothing spotted</span>'}</div>
+      ${riskBar(base(b), s.parts.map(([cls, pts]) => ({ cls, pts })), s.score)}
+      <div class="sub">${screening(s.score)}</div>
       ${hosp ? '<div class="sub">The hospital is already on the retrofit list.</div>' :
       `<button class="btn ${on ? 'alt' : ''} wide" id="brace" type="button" aria-pressed="${on}">${on ? 'Remove brace' : `${Wd().brace} this ${Wd().building}`}</button>`}</div>`;
   }
@@ -328,11 +483,15 @@ function focusBuilding(bid) {
   if (reduced.matches) { cam = goal; goal = null; }
 }
 function howCard() {
-  const rows = Wd().feature.map((f, k) => `<tr><td><span style="color:${CLS_COLOR[k]}">●</span> ${f}</td><td>+${WEIGHTS[k]}</td></tr>`).join('');
-  showResult(`<h2>How this is scored</h2>
-    <div class="honest">This is a game score, not an engineering assessment. Like a rapid visual screening, it can only suggest a closer look by an engineer. It never says a building is safe.</div>
-    <table class="w"><tr><td>Base: 8 + 3 per storey</td><td>8–32</td></tr>${rows}<tr><td>Flag for a closer look at</td><td>${FLAG_AT}+</td></tr></table>
-    <p>Only features you spotted count. Bracing cuts a ${Wd().building}'s chance of failing in the game's simulated ${Wd().hazard[hazard]} by 60%. Roof mass has a low weight because the evidence for it is weaker.</p>`, 'Got it', () => {});
+  const ex = { base: 23, parts: [{ cls: 2, pts: WEIGHTS[2] }, { cls: 4, pts: WEIGHTS[4] }] };
+  showResult(`<h2>How a ${Wd().building} scores</h2>
+    <div class="honest">A game score, not an engineering assessment. It can only suggest a closer look. It never says a ${Wd().building} is safe.</div>
+    ${weightsDiagram(Wd())}
+    <h3>Example</h3>
+    <div class="exrow">${featChip({ cls: 2, spotted: true }, Wd())}${featChip({ cls: 4, spotted: true }, Wd())}<span class="tag">5 storeys</span></div>
+    ${riskBar(ex.base, ex.parts, ex.base + ex.parts.reduce((a, p) => a + p.pts, 0))}
+    <p class="fine2">Line at ${FLAG_AT}: closer look suggested. Only features you spot count.</p>
+    <p class="fine2"><b style="color:var(--good)">⛨ ${Wd().brace}</b>: 60% less likely to fail.</p>`, 'Got it', () => {});
 }
 function quake() {
   const o = game.apply([EV.QUAKE, tds()]);
@@ -351,16 +510,158 @@ function quake() {
   $('status').textContent = game.hazard === 'quake' ? 'Shaking…' : 'Water rising…';
   setTimeout(() => {
     hazardAt = -1;
-    renderStage();
-    const fell = o.collapsed.size, shut = o.blocked.size;
-    const missed = [...o.collapsed].filter((b) => game.scores()[b].score < FLAG_AT).length;
-    showResult(`<div class="kicker">The ${Wd().hazard[hazard]}</div><h2>${fell} ${Wd().building}${fell === 1 ? '' : 's'} failed</h2>
-      <p>${shut} street${shut === 1 ? ' is' : 's are'} closed by ${game.hazard === 'flood' ? 'water' : 'debris'}${o.cleared.size ? `; crews cleared ${o.cleared.size} more so nobody is cut off` : ''}.
-      ${game.braced.size ? `Your ${game.braced.size} braced ${Wd().building}${game.braced.size === 1 ? '' : 's'} had a much lower chance of failing.` : ''}
-      ${missed ? `${missed} of the failures had not been flagged from what you spotted.` : ''}</p>
-      <p>Now draw an escape route from each neighbourhood to open space.</p>`, 'Plan the routes', () => {});
+    startReveal();
   }, reduced.matches ? 50 : 4200);
   dirty();
+}
+
+// ---------------------------------------------------------------- QUAKE REVEAL (P031: show, don't tell)
+// Same model and card deck as the MVP (apps/brace/src/reveal.js, deck.js). The
+// 3D collapse has already played; the reveal adds the risk heat map, pins,
+// dashed silhouettes over the rubble, and feature callouts anchored in 3D.
+const deck = new Deck($('app'), {
+  words: () => Wd(),
+  heat: () => skin.world.heat,
+  announce: (m) => ann(m),
+  onFocus: (card, i, first) => {
+    if (!rv) return;
+    rv.card = card;
+    if (first) game.apply([EV.REVEAL, tds(), card.bid]);
+    revealFocus(card); sound.tap(); dirty();
+  },
+  onCompare: (mode) => { if (rv) { rv.mode = mode; tints(); ann(mode === 'before' ? 'Before: risk as you knew it' : 'After: true risk and what failed'); dirty(); } },
+  onDone: () => endReveal()
+});
+function startReveal() {
+  const m = revealModel(game);
+  rv = { m, card: m.cards[0], mode: 'after' };
+  clearTimeout(toastT); $('toast').className = 'off';
+  renderStage();
+  deck.show(m);
+  layout();
+  goal = clampCam(overviewCam());
+  if (reduced.matches) { cam = goal; goal = null; }
+  ann(`${cap(Wd().hazard[hazard])}: ${m.failed.length} ${Wd().building}${m.failed.length === 1 ? '' : 's'} failed${m.held.length ? `, ${m.held.length} braced held` : ''}${m.blocked.length ? `, ${m.blocked.length} street${m.blocked.length === 1 ? '' : 's'} closed` : ''}.`);
+  dirty();
+}
+function endReveal() {
+  if (!rv) return;
+  rv = null; deck.close(); $('calls').innerHTML = '';
+  renderStage();
+  frameTop(reduced.matches);
+  ann('Plan an escape route for each neighbourhood.');
+}
+function overviewCam() {
+  const T = Math.PI / 2, yaw = T * Math.round(cam.yaw / T);
+  const f = fitCam(game.d, area().aspect, 1.0, yaw, 0, 8);
+  return { ...f, dist: f.dist * 0.94 };
+}
+function revealFocus(card) {
+  const d = game.d, bids = card.kind === 'failed' ? [card.bid] : card.kind === 'held' ? card.list.map((b) => b.bid) : [];
+  if (!bids.length) goal = clampCam(overviewCam());
+  else {
+    const bs = bids.map((i) => d.buildings[i]);
+    const x0 = Math.min(...bs.map((b) => b.x0)), x1 = Math.max(...bs.map((b) => b.x1));
+    const y0 = Math.min(...bs.map((b) => b.y0)), y1 = Math.max(...bs.map((b) => b.y1));
+    const y = bs[0].front === 'n' ? Math.PI : 0, T = Math.PI * 2, yaw = y + T * Math.round((cam.yaw - y) / T);
+    const R = Math.max(44, Math.hypot(x1 - x0, y1 - y0) / 2 + 14);
+    goal = clampCam(frameAround((x0 + x1) / 2, (y0 + y1) / 2, yaw, R, 0.9));
+  }
+  if (reduced.matches) { cam = goal; goal = null; }
+}
+/** Distance that fits a circle of radius R (0..18 m high) in the view area. */
+function frameAround(tx, ty, yaw, R, pitch) {
+  const A = area(), pts = [];
+  for (let k = 0; k < 8; k++) { const a = (k * Math.PI) / 4; pts.push([tx + R * Math.cos(a), ty + R * Math.sin(a), 0], [tx + R * Math.cos(a), ty + R * Math.sin(a), 18]); }
+  let lo = 40, hi = 1600;
+  for (let k = 0; k < 36; k++) {
+    const mid = (lo + hi) / 2, B = basis({ tx, ty, yaw, pitch, dist: mid });
+    const ok = pts.every(([x, y, z]) => { const [u, v, Z] = project(B, A.aspect, x, y, z); return Z > NEAR && u > 0.06 && u < 0.94 && v > 0.06 && v < 0.94; });
+    if (ok) hi = mid; else lo = mid;
+  }
+  return { tx, ty, yaw, pitch, dist: hi };
+}
+function revealChip() {
+  const m = rv.m, bits = [];
+  if (m.failed.length) bits.push(`<span style="color:var(--bad);font-weight:800">✕</span> ${m.failed.length} failed`);
+  if (m.held.length) bits.push(`<span style="color:var(--good);font-weight:800">⛨</span> ${m.held.length} held`);
+  return bits.join(' · ') || 'Nothing failed';
+}
+/** 2D marks for the reveal, each recorded in the rendered-state manifest. */
+function revealOverlay(now) {
+  const c = octx, d = game.d, m = rv.m, A = area();
+  const on = (x, y, z) => z > 0 && x >= 0 && x <= W && y >= A.y && y <= A.y + A.h;
+  const focus = new Set(rv.card.kind === 'failed' ? [rv.card.bid] : (rv.card.list || []).map((b) => b.bid));
+  for (const eid of m.blocked) {
+    const e = d.edges[eid], a = d.nodes[e.a], b = d.nodes[e.b], [x, y, z] = P((a.x + b.x) / 2, (a.y + b.y) / 2, 3);
+    if (z > 0) pin(x, y, skin.ui['--bad'], '✕', 10);
+    if (on(x, y, z)) markers.push({ kind: 'closed', edge: eid, x, y });
+  }
+  if (rv.mode === 'before') {
+    for (const b of d.buildings) {
+      const br = game.braced.has(b.id), flag = m.known[b.id] >= FLAG_AT;
+      if (!br && !flag) continue;
+      const [x, y, z] = P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h + 8);
+      if (z <= 0) continue;
+      pin(x, y, br ? skin.world.braced : skin.ui['--bad'], br ? '⛨' : '!');
+      if (on(x, y, z)) markers.push({ kind: br ? 'braced' : 'flag', bid: b.id, x, y });
+    }
+    return;
+  }
+  // heat rings on the ground around moderate and high true risk
+  for (const b of d.buildings) {
+    if (m.risk[b.id] < 35) continue;
+    const q = [[b.x0 - 2.6, b.y0 - 2.6], [b.x1 + 2.6, b.y0 - 2.6], [b.x1 + 2.6, b.y1 + 2.6], [b.x0 - 2.6, b.y1 + 2.6]].map(([x, y]) => P(x, y, 0.1));
+    if (q.some((p) => p[2] <= 0)) continue;
+    c.strokeStyle = heatColor(skin, m.risk[b.id]); c.lineWidth = 3.5; c.globalAlpha = 0.9;
+    c.beginPath(); q.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.closePath(); c.stroke(); c.globalAlpha = 1;
+  }
+  for (const bid of m.failed) {
+    const b = d.buildings[bid], f = focus.has(bid);
+    ghostBox(b, f);
+    const [x, y, z] = P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h + 12);
+    if (z <= 0) continue;
+    if (f) { c.strokeStyle = skin.ui['--bad']; c.lineWidth = 3; c.beginPath(); c.arc(x, y, 17, 0, 7); c.stroke(); }
+    pin(x, y, skin.ui['--bad'], '✕');
+    if (on(x, y, z)) markers.push({ kind: 'failed', bid, x, y });
+  }
+  for (const bid of m.held) {
+    const b = d.buildings[bid], [x, y, z] = P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h + 8);
+    if (z <= 0) continue;
+    if (focus.has(bid)) { c.strokeStyle = skin.world.braced; c.lineWidth = 3; c.beginPath(); c.arc(x, y, 17, 0, 7); c.stroke(); }
+    pin(x, y, skin.world.braced, '⛨');
+    if (on(x, y, z)) markers.push({ kind: 'held', bid, x, y });
+  }
+  void now;
+}
+/** A dashed red silhouette of the building that stood here, over its rubble. */
+function ghostBox(b, strong) {
+  const c = octx, k = [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]];
+  const lo = k.map(([x, y]) => P(x, y, 0)), hi = k.map(([x, y]) => P(x, y, b.h));
+  if ([...lo, ...hi].some((q) => q[2] <= 0)) return;
+  c.save(); c.setLineDash(strong ? [6, 4] : [4, 4]); c.strokeStyle = skin.ui['--bad']; c.lineWidth = strong ? 2.4 : 1.5; c.globalAlpha = strong ? 0.95 : 0.75;
+  if (strong) { c.fillStyle = 'rgba(180,35,24,.10)'; for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; c.beginPath(); c.moveTo(lo[i][0], lo[i][1]); c.lineTo(lo[j][0], lo[j][1]); c.lineTo(hi[j][0], hi[j][1]); c.lineTo(hi[i][0], hi[i][1]); c.closePath(); c.fill(); } }
+  c.beginPath();
+  for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; c.moveTo(lo[i][0], lo[i][1]); c.lineTo(lo[j][0], lo[j][1]); c.moveTo(hi[i][0], hi[i][1]); c.lineTo(hi[j][0], hi[j][1]); c.moveTo(lo[i][0], lo[i][1]); c.lineTo(hi[i][0], hi[i][1]); }
+  c.stroke(); c.restore();
+}
+/** The focused card's risk features as DOM callouts anchored at their 3D positions. */
+function placeCalls() {
+  const el = $('calls');
+  if (!rv || rv.mode !== 'after' || game.stage !== 'route') { if (el.childElementCount) { el.innerHTML = ''; el.dataset.k = ''; } return; }
+  const cd = rv.card, feats = (cd.kind === 'failed' ? [cd.b] : cd.list || []).flatMap((b) => b.feats);
+  const key = cd.bid + ':' + feats.length;
+  if (el.dataset.k !== key) {
+    el.dataset.k = key;
+    el.innerHTML = feats.map((f) => `<span class="call ${f.spotted ? '' : 'miss'}" data-fid="${f.fid}" style="--c:${CLS_COLOR[f.cls]}">${icon(f.cls, 20)}<i class="${f.spotted ? 'ok' : 'no'}">${f.spotted ? '✓' : '?'}</i></span>`).join('');
+  }
+  const A = area();
+  [...el.children].forEach((n) => {
+    const f = game.d.features[+n.getAttribute('data-fid')], [x, y, z] = P(f.x, f.y, f.z);
+    const vis = z > 0 && x > 0 && x < W && y > A.y && y < A.y + A.h;
+    n.style.left = x + 'px'; n.style.top = y + 'px'; n.style.display = vis ? '' : 'none';
+    if (vis) markers.push({ kind: 'feature', fid: f.id, cls: f.cls, bid: f.bid, x, y });
+  });
 }
 
 // ---------------------------------------------------------------- ROUTE
@@ -673,6 +974,8 @@ function segs() {
   h.innerHTML = [['quake', 'Earthquake'], ['flood', 'Flood']].map(([id, n]) => `<button type="button" data-haz="${id}" aria-pressed="${id === hazard}">${n}</button>`).join('');
   s.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => setSkin(b.getAttribute('data-skin'))));
   h.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { hazard = b.getAttribute('data-haz') === 'flood' ? 'flood' : 'quake'; store.set('brace.hazard', hazard); segs(); toast('Applies to the next district'); }));
+  $('skillinfo').innerHTML = `${pips(skill.level)} Level ${skill.level} of 5 · ${INTRO_ORDER.filter((k) => skill.intro & (1 << k)).length} of 5 risk types learned`;
+  $('skipblock').hidden = !game || game.stage !== 'spot';
   $('labelinfo').textContent = game ? `${game.labels.length} labels in this district, on this device only.` : 'No labels yet.';
   $('sndseg').innerHTML = [['off', 'Off'], ['on', 'On']].map(([id, n]) => `<button type="button" data-snd="${id}" aria-pressed="${(id === 'on') === sound.on}">${n}</button>`).join('');
   $('sndseg').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => setSound(b.getAttribute('data-snd') === 'on')));
@@ -690,11 +993,13 @@ $('export').onclick = () => { $('settings').hidden = true; exportLabels(); };
 $('aboutbtn').onclick = () => { $('about').hidden = false; };
 $('aboutbtn2').onclick = () => { $('settings').hidden = true; $('about').hidden = false; };
 $('newgame').onclick = () => { $('settings').hidden = true; $('intro').hidden = true; newGame(rndSeed()); };
-$('dailybtn').onclick = () => { $('intro').hidden = true; running = true; lastNow = 0; newGame(daily().seed, true); };
-$('begin').onclick = () => { $('intro').hidden = true; running = true; lastNow = 0; dirty(); };
+$('dailybtn').onclick = () => { $('intro').hidden = true; running = true; lastNow = 0; newGame(daily().seed, true); };   // newGame starts the first round
+$('begin').onclick = () => { $('intro').hidden = true; running = true; lastNow = 0; startRound(); dirty(); };
+$('resetskill').onclick = () => { skill = newSkill(); store.set('brace.skill', saveSkill(skill)); $('settings').hidden = true; setPaused(false); toast('Training reset. It starts again in the next district.'); };
+$('skipblock').onclick = () => { $('settings').hidden = true; setPaused(false); if (game && game.stage === 'spot') endSpot(); };
 $('resume').onclick = () => setPaused(false);
 $('pbtn').onclick = () => setPaused(!paused);
-$('finish').onclick = () => { if (game && game.stage === 'spot') endSpot(); };
+$('finish').onclick = () => { if (!game || game.stage !== 'spot') return; if (game.inRound) endRound(2); else endSpot(); };
 function setPaused(v, quiet) {
   if (!running) return;
   paused = v;
@@ -747,7 +1052,7 @@ tgt.addEventListener('pointermove', (e) => {
   if (!p || !gesture) return;
   p.x = e.clientX; p.y = e.clientY;
   const st = game.stage;
-  if (!(st === 'spot' || st === 'score')) { if (Math.hypot(p.x - p.x0, p.y - p.y0) > 10) gesture.moved = true; return; }
+  if (!(st === 'spot' || st === 'score' || (st === 'route' && rv))) { if (Math.hypot(p.x - p.x0, p.y - p.y0) > 10) gesture.moved = true; return; }
   if (gesture.kind === 'two' && ptrs.size >= 2) {
     const s = twoState();
     cam = clampCam({ ...gesture.cam, dist: gesture.cam.dist * (gesture.d / Math.max(20, s.d)), yaw: gesture.cam.yaw - (s.ang - gesture.ang) });
@@ -772,7 +1077,7 @@ const up = (e) => {
 };
 tgt.addEventListener('pointerup', up);
 tgt.addEventListener('pointercancel', (e) => { ptrs.delete(e.pointerId); gesture = null; });
-tgt.addEventListener('wheel', (e) => { e.preventDefault(); if (game && (game.stage === 'spot' || game.stage === 'score')) nudge((g) => { g.dist *= e.deltaY > 0 ? 1.12 : 1 / 1.12; }); }, { passive: false });
+tgt.addEventListener('wheel', (e) => { e.preventDefault(); if (game && (game.stage === 'spot' || game.stage === 'score' || rv)) nudge((g) => { g.dist *= e.deltaY > 0 ? 1.12 : 1 / 1.12; }); }, { passive: false });
 
 /** Building under a canvas point: ray against the true building boxes (nearest hit). */
 function pickBuilding(px, py) {
@@ -802,6 +1107,15 @@ function tapAt(x, y) {
     const b = pickBuilding(px, py);
     sel = b; scorePanel(); tints(); dirty(); if (b >= 0) sound.tap();
     if (b >= 0) ann(`${Wd().building} ${b} selected, score ${game.scores()[b].score}`);
+  } else if (game.stage === 'route' && rv) {
+    // tap near a building's pin or body: open its card
+    let best = -1, bd = 34;
+    for (const bid of [...rv.m.failed, ...rv.m.held]) {
+      const b = game.d.buildings[bid];
+      for (const z of [b.h + 12, b.h / 2, 1]) { const [x, y, dz] = P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, z); const dd = Math.hypot(x - px, y - py); if (dz > 0 && dd < bd) { bd = dd; best = bid; } }
+    }
+    const i = rv.m.cards.findIndex((cd) => (cd.kind === 'failed' ? cd.bid === best : (cd.list || []).some((x) => x.bid === best)));
+    if (best >= 0 && i >= 0) deck.go(i, true);
   } else if (game.stage === 'route' && !flow) routeTap(px, py);
 }
 
@@ -814,11 +1128,12 @@ function frame(now) {
   const dt = Math.min(0.1, (now - (lastNow || now)) / 1000); lastNow = now;
   fpsN++; fpsT += dt; if (fpsT >= 1) { fps = fpsN / fpsT; fpsN = 0; fpsT = 0; }
   if (game && running && !paused) {
-    if (game.stage === 'spot') {
-      const before = Math.floor(clockMs / 1000);
+    if (game.stage === 'spot' && game.inRound && rs) {
+      const before = Math.floor(clockMs / 1000), cfg = game.round.cfg;
       clockMs += dt * 1000;
       if (Math.floor(clockMs / 1000) !== before) spotHud();
-      if (clockMs >= SPOT_SECONDS * 1000) endSpot();
+      if (clockMs - rs.at >= cfg.timer * 1000) endRound(1);
+      else if (!flash && rs.auto < cfg.hints && clockMs - rs.last >= cfg.idle * 1000) autoHint(1);
     } else clockMs += dt * 1000;
     if (flow) flowTick(dt);
   }
@@ -836,6 +1151,7 @@ function frame(now) {
     world.setCam(cam, area(), W, H, world.shake * 0.9);
     world.render();
     overlay(now);
+    placeFlash(now);
   }
   needDraw = false;
   // keep animating: ambient life is part of the look (the loop pauses with the tab)
@@ -860,7 +1176,10 @@ function pin(x, y, col, ch, r = 11) {
 function overlay(now) {
   const c = octx, d = game.d, st = game.stage;
   c.clearRect(0, 0, W, H);
-  if (hazardAt >= 0) return;
+  markers = [];
+  if (hazardAt >= 0) { placeCalls(); return; }
+  if (st === 'route' && rv) { revealOverlay(now); placeCalls(); return; }
+  placeCalls();
   if (st === 'spot' || st === 'score') {
     for (const f of d.features) {
       if (f.change && !game.changed) continue;
@@ -871,10 +1190,12 @@ function overlay(now) {
         c.strokeStyle = '#fff'; c.lineWidth = 5; c.beginPath(); c.arc(x, y, 12, 0, 7); c.stroke();
         c.strokeStyle = col; c.lineWidth = 3; c.beginPath(); c.arc(x, y, 12, 0, 7); c.stroke();
         c.fillStyle = col; c.beginPath(); c.arc(x + 9, y - 9, 5, 0, 7); c.fill();
-      } else if (st === 'score') {
+      } else if (st === 'score' || (game.round && game.round.targets.includes(f.id) &&
+          (!game.inRound || game.round.hints.some((h) => h.fid === f.id && h.why > 0)))) {
+        // missed round targets, and auto-hinted ones until found
         c.setLineDash([4, 3]); c.strokeStyle = col; c.lineWidth = 2;
         c.beginPath(); c.arc(x, y, 11, 0, 7); c.stroke(); c.setLineDash([]);
-      } else if (skin.world.glow) {
+      } else if (skin.world.glow && (!game.round || game.round.cfg.cats & (1 << f.cls))) {
         const k = reduced.matches ? 0.5 : 0.5 + 0.5 * Math.sin(now / 380 + f.id);
         const r = 10 + 6 * k;
         const g = c.createRadialGradient(x, y, 1, x, y, r);
@@ -966,6 +1287,7 @@ $('title').textContent = TITLE;
 const d0 = daily();
 $('dailybtn').textContent = `Play daily #${d0.n}`;
 if (store.get('brace.sound') === '1') setSound(true);
+deckStyles();
 applySkin();
 resize();
 (async () => {
@@ -984,6 +1306,11 @@ window.__brace = {
   nodeXY: (id) => { const n = game.d.nodes[id]; const [x, y] = P(n.x, n.y, 0); const r = ov.getBoundingClientRect(); return [x + r.left, y + r.top]; },
   buildingXY: (bid) => { const b = game.d.buildings[bid]; const [x, y] = P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h); const r = ov.getBoundingClientRect(); return [x + r.left, y + r.top]; },
   solve: () => solve(game.sc),
+  markers: () => markers.map((m) => ({ ...m })),
+  reveal: () => (rv ? { failed: rv.m.failed.slice(), held: rv.m.held.slice(), blocked: rv.m.blocked.slice(), cards: rv.m.cards.length,
+    i: deck.i, bid: rv.card.bid, mode: rv.mode, shown: true, deckTop: $('reveal')?.getBoundingClientRect().top ?? 0 } : null),
+  settled: () => !goal,
+  skill: () => ({ ...skill }), flash: () => (flash ? { ...flash } : null), flashes: () => flashes, clock: () => clockMs,
   name: NAME
 };
 window.__braceHD = {
@@ -998,6 +1325,8 @@ window.__braceHD = {
   look: (st) => world.setLook(st, true),
   settle: () => { world.frame(0.016); world.setCam(cam, area(), W, H, 0); world.render(); overlay(performance.now()); },
   kitMeta,
+  /** Screenshots: keep the current hint flash on screen (headless frames are slower than a screenshot). */
+  holdFlash: () => { if (flash) flash.until = Infinity; },
   /** Play forward to a stage through the same event paths the UI uses (screenshots, demos). */
   autoplay: async (until) => {
     autoplaying = true;
@@ -1005,12 +1334,19 @@ window.__braceHD = {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     $('intro').hidden = true; running = true;
     if (game.stage === 'spot' && until !== 'spot') {
-      for (const f of game.d.features) {
-        if (f.change) continue;
-        const [x, y, z] = P(f.x, f.y, f.z);
-        if (z <= 0 || x < 10 || x > W - 10 || y < inset.top + 10 || y > H - inset.bottom - 10) continue;
-        tool = f.cls; spotTap(x, y);
-        if (game.stage !== 'spot') break;
+      // play up to three rounds by tapping each target, as a player would
+      for (let r = 0; r < 3 && game.stage === 'spot'; r++) {
+        if (!game.inRound) startRound();
+        if (!game.inRound) break;
+        if (goal) { cam = goal; goal = null; }
+        for (const fid of game.round.targets) {
+          if (game.found.has(fid)) continue;
+          const f = game.d.features[fid], [x, y, z] = P(f.x, f.y, f.z);
+          if (z <= 0) continue;
+          tool = f.cls; spotTap(x, y);
+        }
+        if (game.inRound) endRound(2);
+        $('result').hidden = true; resultNext = null;
       }
       buildTools();
       if (game.stage === 'spot') endSpot();
@@ -1024,6 +1360,8 @@ window.__braceHD = {
       sel = top[0].id; scorePanel(); tints();
       if (until === 'score') { goal = null; frameTop(true); return; }
       quake(); await wait(reduced.matches ? 200 : 4500); closeSheets();
+      if (until === 'reveal') return;
+      if (rv) endReveal();
     }
     if (game.stage === 'route' && until !== 'route-empty') {
       const d = game.d, bl = game.outcome.blocked;
