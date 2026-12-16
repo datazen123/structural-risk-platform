@@ -104,9 +104,30 @@ async function playThrough(page, w, h) {
   assert.ok(await page.evaluate(() => window.__brace.game().braced.size) >= 1, 'braced at least one');
   assert.equal(await overflow(page), 0, 'overflow in score');
   await page.tap('#quake');
-  await page.waitForSelector('#result:not([hidden])');
-  await page.tap('#resnext');
+  // the quake reveal (P031): no modal; every outcome marked on the map, cards to step through
+  await page.waitForSelector('#reveal');
   assert.equal(await stage(page), 'route');
+  assert.equal(await page.isVisible('#result'), false, 'no modal over the map');
+  await page.waitForFunction(() => window.__brace.settled());
+  const rv = await page.evaluate(() => window.__brace.reveal());
+  const mk = await page.evaluate(() => window.__brace.markers());
+  assert.deepEqual(mk.filter((m) => m.kind === 'failed').map((m) => m.bid).sort((a, b) => a - b), [...rv.failed].sort((a, b) => a - b), 'N failed markers = N failed buildings');
+  assert.deepEqual(mk.filter((m) => m.kind === 'held').map((m) => m.bid).sort((a, b) => a - b), [...rv.held].sort((a, b) => a - b));
+  for (const m of mk) assert.ok(m.y < rv.deckTop, `${m.kind} marker under the deck`);
+  assert.ok(rv.deckTop >= h * 0.55, 'the deck covers at most 45%');
+  assert.equal(await overflow(page), 0, 'overflow in the reveal');
+  await minTarget(page, '#reveal button, #rcmp button');
+  for (let i = 1; i < rv.cards; i++) {
+    await page.tap('#rnext');
+    const c = await page.evaluate(() => window.__brace.reveal());
+    if (rv.failed.includes(c.bid)) {
+      await page.waitForFunction(() => window.__brace.settled());
+      const feats = await page.evaluate((b) => window.__brace.game().d.features.filter((f) => f.bid === b).length, c.bid);
+      assert.equal(await page.$$eval('#calls .call', (e) => e.length), feats, 'feature callouts anchored on the failed building');
+    }
+  }
+  assert.equal(await page.textContent('#rgo'), 'Plan the routes →');
+  await page.tap('#rgo');
   const plans = await page.evaluate(() => {
     const g = window.__brace.game(), d = g.d, bl = g.outcome.blocked;
     const adj = d.nodes.map(() => []); for (const e of d.edges) if (!bl.has(e.id)) { adj[e.a].push(e.b); adj[e.b].push(e.a); }
