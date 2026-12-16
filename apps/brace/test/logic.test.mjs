@@ -7,11 +7,14 @@ import { scoreAll, truth, aggregate, hazardOutcome, connected, WEIGHTS, base, sc
 import { simulate, routeValid, Flow } from '../src/evac.js';
 import { scenario, evaluate, solve, canPlace } from '../src/triage.js';
 import { Game, replay } from '../src/game.js';
-import { encode, decode, EV, cocoExport, toB64, fromB64 } from '../src/tele.js';
+import { encode, decode, EV, VER, cocoExport, toB64, fromB64 } from '../src/tele.js';
 import { quantCam, dequantCam, basis, project, resolveTap } from '../src/cam.js';
 import { SKINS } from '../src/skins.js';
 import { TITLE, CLASSES } from '../src/config.js';
 import { mulberry32 } from '../../game/src/rng.js';
+import { newSkill, nextRoundConfig, updateSkill, planRound, roundBytes, fromRoundBytes, tutorialSeed, roundSeed,
+  loadSkill, saveSkill, firstTimerSeconds, listOf, INTRO_ORDER, LEVELS } from '../src/adapt.js';
+import { session } from './players.mjs';
 
 const SEEDS = Array.from({ length: 60 }, (_, i) => (i * 2654435761) >>> 0);
 
@@ -188,7 +191,7 @@ test('a whole session replays bit-exactly from its bytes', () => {
 test('encode/decode round trip and quantise-first refusal', () => {
   const ev = [[EV.LABEL, 12, 2, 10, 200, 1, 2, 3, 4, 5, 46], [EV.ROUTE, 300, 1, 0, 3, 4, 5, 6], [EV.ASSIGN, 65535, 3, 2], [EV.DISPATCH, 0]];
   const { head, events } = decode(encode({ seed: 0xdeadbeef, hazard: 'flood', skin: 1 }, ev));
-  assert.deepEqual(head, { ver: 0, hazard: 'flood', seed: 0xdeadbeef, skin: 1 });
+  assert.deepEqual(head, { ver: VER, hazard: 'flood', seed: 0xdeadbeef, skin: 1 });
   assert.deepEqual(events.map((e) => [...e]), ev);
   const g = new Game(5);
   assert.equal(g.apply([EV.LABEL, 1, 0, 300, 10, 1, 2, 3, 4, 5, 46]), null, 'out-of-byte tap refused');
@@ -237,4 +240,129 @@ test('distances: cut-off nodes are Infinity', () => {
   const all = new Set(d.edges.map((e) => e.id));
   const dist = distances(d, all, 0);
   assert.equal(dist[0], 0); assert.equal(dist[1], Infinity);
+});
+
+// ---------------------------------------------------------------- adaptive onboarding (v0.2.0)
+const bits = (m) => listOf(m).length;
+test('tutorial: one risk type (soft storey), 2-3 targets, about 15-20 s for a first-timer', () => {
+  const cfg = nextRoundConfig(newSkill(), 1);
+  assert.deepEqual(listOf(cfg.cats), [2]);
+  assert.deepEqual(listOf(cfg.news), [2]);
+  assert.equal(cfg.level, 1);
+  assert.ok(cfg.timer >= 40, 'generous timer');
+  for (const s0 of SEEDS) {
+    const s = tutorialSeed(s0), d = generate(s);
+    const p = planRound(d, cfg, new Set(), roundSeed(s, 0));
+    assert.ok(p && p.targets.length >= 2 && p.targets.length <= 3, `seed ${s}: ${p && p.targets.length} targets`);
+    assert.ok(p.targets.every((f) => d.features[f].cls === 2));
+    assert.equal(new Set(p.targets.map((f) => d.buildings[d.features[f].bid].front)).size, 1, 'soft storeys share one open side');
+    const secs = firstTimerSeconds(cfg, p, d);
+    assert.ok(secs <= 20, `seed ${s}: modelled first-timer ${secs} s`);
+  }
+});
+test('a fast, accurate player climbs: more types and targets, fewer hints, level >= 4 within 6 rounds', () => {
+  for (const seed of [12345, 77, 4242, 9]) {
+    const { trace } = session('expert', seed, 6);
+    const lv = trace.map((x) => x.cfg.level);
+    assert.ok(Math.max(...lv) >= 4, `seed ${seed}: levels ${lv}`);
+    for (let i = 1; i < trace.length; i++) {
+      assert.ok(lv[i] >= lv[i - 1], 'never drops');
+      assert.ok(bits(trace[i].after.intro) - bits(trace[i].before.intro) <= 2, 'at most two new types a round');
+    }
+    const a = trace[0].cfg, z = trace[trace.length - 1].cfg;
+    assert.ok(bits(z.cats) > bits(a.cats) && z.targets > a.targets && z.hints < a.hints && z.idle > a.idle);
+    assert.ok(trace[trace.length - 1].after.r[2] > trace[0].before.r[2] + 50);
+  }
+});
+test('a slow, wrong-tapping player is not pushed: level stays <= 2 and hints increase', () => {
+  for (const seed of [12345, 77, 4242]) {
+    const { trace } = session('novice', seed, 5);
+    assert.ok(trace.every((x) => x.cfg.level <= 2));
+    assert.ok(trace.every((x) => bits(x.cfg.cats) <= 2), 'no flood of new types');
+    const h = trace.map((x) => x.cfg.hints), idle = trace.map((x) => x.cfg.idle);
+    for (let i = 1; i < h.length; i++) assert.ok(h[i] >= h[i - 1] && idle[i] <= idle[i - 1]);
+    assert.ok(h[h.length - 1] > h[0] && idle[idle.length - 1] < idle[0]);
+  }
+});
+test('an average player meets one new type per round and all five within about five rounds', () => {
+  for (const seed of [12345, 77, 4242]) {
+    const { trace } = session('average', seed, 7);
+    for (const x of trace) assert.ok(bits(x.after.intro) - bits(x.before.intro) <= 1);
+    const allAt = trace.findIndex((x) => bits(x.after.intro) === 5);
+    assert.ok(allAt >= 3 && allAt <= 6, `seed ${seed}: all five after round ${allAt + 1}`);
+    assert.deepEqual(trace.slice(0, 2).map((x) => listOf(x.cfg.news)[0]), INTRO_ORDER.slice(0, 2), 'taught in order');
+  }
+});
+test('adaptation is deterministic and re-derivable from the event log alone', () => {
+  const a = session('average', 31337, 5), b = session('average', 31337, 5);
+  assert.deepEqual(a.trace.map((x) => x.cfg), b.trace.map((x) => x.cfg));
+  assert.deepEqual(a.skill, b.skill);
+  // every round's config and the next skill snapshot follow from what was logged
+  const g = a.trace[a.trace.length - 1].game, r = replay(g.bytes());
+  assert.equal(r.rounds.length, g.rounds.length);
+  for (let i = 0; i < r.rounds.length; i++) {
+    const R = r.rounds[i];
+    assert.deepEqual(nextRoundConfig(R.skill, roundSeed(r.seed, i)), R.cfg, `round ${i} config re-derives`);
+    assert.deepEqual(r.roundReport(i), g.roundReport(i));
+    assert.deepEqual(R.targets, g.rounds[i].targets);
+    if (i + 1 < r.rounds.length) assert.deepEqual(updateSkill(R.skill, r.roundReport(i)), r.rounds[i + 1].skill);
+  }
+  assert.deepEqual(r.labels, g.labels);
+});
+test('round bytes and stored skill round-trip; bad storage falls back to a fresh skill', () => {
+  const { skill } = session('expert', 5, 4);
+  const cfg = nextRoundConfig(skill, 3);
+  const back = fromRoundBytes(roundBytes(cfg, skill));
+  assert.deepEqual(back.cfg, cfg);
+  assert.deepEqual(back.skill, skill);
+  assert.deepEqual(loadSkill(saveSkill(skill)), skill);
+  for (const bad of [null, '', '{', '{"v":1}', '{"v":1,"level":9,"r":[0,0,0,0,0],"n":[0,0,0,0,0],"intro":0,"rounds":0,"assist":0,"pace":0}', '[]'])
+    assert.deepEqual(loadSkill(bad), newSkill());
+});
+test('rounds gate labels: locked types and taps between rounds are refused', () => {
+  const s = tutorialSeed(12345), g = new Game(s), sk = newSkill(), cfg = nextRoundConfig(sk, roundSeed(s, 0));
+  const q = quantCam({ tx: 150, ty: 150, yaw: 0.5, pitch: 1, dist: 300 }, 0.56);
+  const R = g.apply([EV.ROUND, 0, ...roundBytes(cfg, sk)]);
+  assert.ok(R && R.targets.length >= 2);
+  assert.equal(g.apply([EV.ROUND, 1, ...roundBytes(cfg, sk)]), null, 'one round at a time');
+  assert.equal(g.apply([EV.LABEL, 2, 0, 100, 100, ...q]), null, 'roof mass is still locked');
+  assert.ok(g.apply([EV.LABEL, 3, 2, 100, 100, ...q]), 'soft storey is open');
+  assert.equal(g.apply([EV.HINT, 4, 250, 0]), null, 'hint must name a target');
+  const open = R.targets.find((f) => !g.found.has(f));
+  assert.ok(g.apply([EV.HINT, 4, open, 0]));
+  assert.equal(g.apply([EV.HINT, 4, 250, 0]), null);
+  assert.ok(g.apply([EV.END_ROUND, 5, 2]));
+  assert.equal(g.apply([EV.LABEL, 6, 2, 100, 100, ...q]), null, 'no labels between rounds');
+  assert.equal(g.roundReport().why, 'ended');
+});
+test('a whole adaptive session (rounds, then score, route, triage) replays bit-exactly', () => {
+  for (const kind of ['expert', 'novice']) {
+    const { trace } = session(kind, 2024, 3);
+    const g = trace[trace.length - 1].game, d = g.d;
+    let t = 4000;
+    assert.ok(g.apply([EV.END_SPOT, t]));
+    g.apply([EV.ACK, t += 3]);
+    g.apply([EV.QUAKE, t += 3]);
+    for (const h of d.hoods) { const nodes = shortest(d, g.outcome.blocked, h.node, d.spaces[0].entry); if (nodes) g.apply([EV.ROUTE, t += 9, h.id, 0, nodes.length, ...nodes]); }
+    g.apply([EV.EVAC, t += 2]);
+    for (const [i, a] of solve(g.sc).assign.entries()) g.apply([EV.ASSIGN, t += 4, i, a + 1]);
+    g.apply([EV.DISPATCH, t += 2]);
+    assert.equal(g.stage, 'done');
+    const r = replay(g.bytes());
+    assert.deepEqual(r.summary(), g.summary());
+    assert.ok(g.labels.some((l) => l.hinted), 'hinted labels are marked');
+    assert.ok(cocoExport(r).annotations.some((a) => a.hinted === true));
+  }
+});
+test('v0 logs (before rounds) still decode and replay', () => {
+  const g = playRandom(4);
+  const b = g.bytes(); b[2] = 0;
+  assert.deepEqual(replay(b).summary(), g.summary());
+});
+test('level-5 round is the full hunt: every type, every remaining feature', () => {
+  const sk = { ...newSkill(), level: 5, intro: 31, r: [150, 150, 150, 150, 150], n: [9, 9, 9, 9, 9], pace: 1 };
+  const cfg = nextRoundConfig(sk, 1);
+  assert.equal(bits(cfg.cats), 5); assert.equal(cfg.targets, 255); assert.equal(cfg.timer, LEVELS[4].timer);
+  const d = generate(42), p = planRound(d, cfg, new Set(), 1);
+  assert.equal(p.targets.length, d.features.length);
 });
