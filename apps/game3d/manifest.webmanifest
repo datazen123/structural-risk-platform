@@ -1,10 +1,15 @@
 {
   "name": "Rubble Run 3D",
   "short_name": "Rubble Run 3D",
+  "description": "A research game prototype: fly a drone through a simulated collapsed building and find the survivors.",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "fullscreen",
   "orientation": "any",
   "background_color": "#0b0e13",
   "theme_color": "#0b0e13",
-  "icons": []
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
 }
