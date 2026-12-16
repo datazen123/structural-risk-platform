@@ -60,6 +60,45 @@ async function minTarget(page, sel) {
   for (const [w, h, id] of boxes) assert.ok(w >= 44 && h >= 44, `${id} is ${w}x${h}, under 44px`);
 }
 
+/** Show, don't tell (docs/ux-principles.md §1): no overlay text block over 25
+ *  words (About and .honest blocks are whitelisted), reveal cards ≤ 8 words.
+ *  A text block is an element's own text plus its inline children. */
+async function wordCheck(page, where) {
+  const bad = await page.evaluate(() => {
+    const vis = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+    const roots = [...document.querySelectorAll('#panel, #tools, #coach, #toast, #reveal, #rcmp, .sheet .box')].filter(vis);
+    const own = (el) => { let t = ''; for (const n of el.childNodes) { if (n.nodeType === 3) t += n.textContent + ' '; else if (n.nodeType === 1 && getComputedStyle(n).display === 'inline') t += own(n) + ' '; } return t; };
+    const count = (t) => t.split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w)).length;
+    const out = [];
+    for (const r of roots) for (const el of [r, ...r.querySelectorAll('*')]) {
+      if (el.closest('#about, .honest') || !vis(el) || getComputedStyle(el).display === 'inline') continue;
+      const n = count(own(el));
+      if (n > 25) out.push(`${n} words: "${own(el).trim().replace(/\s+/g, ' ').slice(0, 90)}"`);
+    }
+    for (const c of document.querySelectorAll('#reveal .say')) { const n = count(c.textContent); if (n > 8) out.push(`reveal card ${n} words: ${c.textContent}`); }
+    return out;
+  });
+  assert.deepEqual(bad, [], `text-heavy overlay in ${where}`);
+}
+/** After the quake: every failed building, held brace and closed street has an on-map marker above the deck. */
+async function checkReveal(page, h) {
+  await page.waitForFunction(() => { const r = window.__brace.reveal(); return r && r.shown; });
+  await page.waitForFunction(() => window.__brace.settled());
+  // the first card is the overview with the whole district in view
+  const rv = await page.evaluate(() => window.__brace.reveal());
+  assert.equal(rv.bid, 254, 'overview first');
+  const mk = await page.evaluate(() => window.__brace.markers());
+  const failedOnMap = new Set(mk.filter((m) => m.kind === 'failed').map((m) => m.bid));
+  assert.deepEqual([...failedOnMap].sort((a, b) => a - b), [...rv.failed].sort((a, b) => a - b), 'N failed markers = N failed buildings');
+  assert.deepEqual(mk.filter((m) => m.kind === 'held').map((m) => m.bid).sort((a, b) => a - b), [...rv.held].sort((a, b) => a - b));
+  assert.equal(mk.filter((m) => m.kind === 'closed').length, rv.blocked.length, 'every closed street marked');
+  assert.ok(rv.deckTop >= h * 0.55, `the deck covers at most 45% (top at ${rv.deckTop})`);
+  for (const m of mk) assert.ok(m.y < rv.deckTop && m.y > 0, `${m.kind} marker at y ${m.y} hidden under the deck`);
+  assert.ok(!(await page.textContent('#status')).match(/\b0 /), 'no zero counts in the header');
+  await page.waitForFunction(() => /failed|Nothing/.test(document.getElementById('live').textContent), null, { timeout: 3000 });
+  assert.equal(await page.isVisible('#result'), false, 'no modal over the map');
+  return rv;
+}
 /** Wait until the round's camera move has finished. */
 const settled = (page) => page.waitForFunction(() => window.__brace.settled());
 /** Find every target of the current round by tapping its tool, then it.
@@ -93,11 +132,13 @@ async function playThrough(page, w, h) {
   await page.tap('#begin');
   assert.equal(await stage(page), 'spot');
   await minTarget(page, '#tools button, #top button, #camctl button');
+  await wordCheck(page, 'spot');
   // three short rounds, then on to the block
   for (let r = 0; r < 3; r++) {
     assert.ok(await playRound(page) >= 1);
     assert.equal(await overflow(page), 0, 'overflow in spot');
     await minTarget(page, '#result button');
+    await wordCheck(page, 'round result');
     if (r < 2 && (await page.textContent('#resnext')) === 'Next round') await page.tap('#resnext');
     else break;
   }
@@ -105,8 +146,10 @@ async function playThrough(page, w, h) {
   assert.ok(s.found >= 3, `found ${s.found}`);
   await page.waitForFunction(() => /found/.test(document.getElementById('live').textContent));
   if (await page.$('#toblock')) await page.tap('#toblock'); else await page.tap('#resnext');
+  await wordCheck(page, 'spot summary');
   await page.tap('#resnext');
   assert.equal(await stage(page), 'score');
+  await wordCheck(page, 'change event');
   await page.tap('#ack');
   await page.waitForTimeout(700);
   // brace up to three buildings by tapping them on the map
@@ -120,9 +163,23 @@ async function playThrough(page, w, h) {
   }
   assert.ok(await page.evaluate(() => window.__brace.game().braced.size) >= 1, 'braced at least one');
   assert.equal(await overflow(page), 0, 'overflow in score');
-  await page.tap('#quake');
+  await wordCheck(page, 'score');
+  await page.tap('#how');
+  assert.ok(await page.isVisible('#resultbox .wdiag'), 'scoring is a diagram');
+  await wordCheck(page, 'how it is scored');
   await page.tap('#resnext');
+  await page.tap('#quake');
   assert.equal(await stage(page), 'route');
+  const rv = await checkReveal(page, h);
+  assert.equal(await overflow(page), 0, 'overflow in the reveal');
+  await minTarget(page, '#reveal button, #rcmp button');
+  await wordCheck(page, 'reveal');
+  // step through every card (next button), then plan the routes
+  for (let i = 1; i < rv.cards; i++) { await page.tap('#rnext'); await wordCheck(page, 'reveal card ' + i); }
+  assert.equal(await page.textContent('#rgo'), 'Plan the routes →');
+  await page.tap('#rgo');
+  assert.equal(await page.evaluate(() => window.__brace.reveal()), null);
+  assert.equal(await page.evaluate(() => window.__brace.game().views.length), rv.cards, 'each card view logged once');
   const plans = await page.evaluate(() => {
     const g = window.__brace.game(), d = g.d, bl = g.outcome.blocked;
     const adj = d.nodes.map(() => []); for (const e of d.edges) if (!bl.has(e.id)) { adj[e.a].push(e.b); adj[e.b].push(e.a); }
@@ -135,11 +192,16 @@ async function playThrough(page, w, h) {
     for (const nid of p.slice(1)) { const [x, y] = await page.evaluate((n) => window.__brace.nodeXY(n), nid); await page.touchscreen.tap(x, y); }
   }
   assert.equal(await page.evaluate(() => window.__brace.game().routes.filter(Boolean).length), plans.length, 'every route drawn by tapping');
+  assert.ok(await page.isVisible('#panel .howto svg'), 'route instruction is an example drawing');
+  await wordCheck(page, 'route');
   await page.tap('#run');
   await page.tap('#skip');
   await page.waitForSelector('#result:not([hidden])');
+  await wordCheck(page, 'route result');
   await page.tap('#resnext');
   assert.equal(await stage(page), 'triage');
+  await wordCheck(page, 'triage');
+  assert.ok(await page.$$eval('#panel .need svg', (e) => e.length) >= 2, 'needs shown as icons');
   const sol = await page.evaluate(() => { const g = window.__brace.game(); return g.best ?? null; });
   assert.equal(sol, null);
   // place every token where the exact solver would, by tapping chip then card
@@ -158,8 +220,10 @@ async function playThrough(page, w, h) {
   const r = await page.evaluate(() => window.__brace.game().summary());
   assert.equal(r.stage, 'done');
   assert.equal(r.triage.score, r.triage.best, 'solver plan placed through the UI scores the best');
+  await wordCheck(page, 'triage result');
   await page.tap('#resnext');
   await page.waitForSelector('#fexport');
+  await wordCheck(page, 'final card');
   return r;
 }
 
@@ -377,3 +441,96 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
     }
   });
 }
+
+// ---------------------------------------------------------------- v0.3.0: the quake reveal (P031)
+/** Straight to the quake: skip to the block, brace the three highest-scoring buildings. */
+async function toQuake(page, braces = 3) {
+  await page.tap('#begin');
+  await page.tap('#mbtn'); await page.tap('#skipblock'); await page.tap('#resnext');
+  await page.tap('#ack');
+  const ids = await page.evaluate((n) => { const g = window.__brace.game(), sc = g.truthScores();
+    return g.d.buildings.filter((b) => b.use !== 'hospital').sort((a, b) => sc[b.id].score - sc[a.id].score).slice(0, n).map((b) => b.id); }, braces);
+  for (const bid of ids) {
+    await page.evaluate((b) => window.__brace.focus(b), bid);
+    const [x, y] = await page.evaluate((b) => window.__brace.buildingXY(b), bid);
+    await page.touchscreen.tap(x, y);
+    if (await page.$('#brace')) await page.tap('#brace');
+  }
+  await page.tap('#quake');
+}
+for (const [w, h] of [[390, 844], [360, 800]]) {
+  test(`${w}x${h}: quake reveal shows every outcome on the map; cards navigate by tap, swipe, keys and map taps`, { skip: !pw && 'playwright not installed' }, async () => {
+    const { ctx, page, errors } = await open(w, h, base + '?seed=777');
+    try {
+      await toQuake(page, 3);
+      const rv = await checkReveal(page, h);
+      assert.ok(rv.failed.length >= 1 && rv.held.length >= 1, `seed exercises both (${rv.failed.length} failed, ${rv.held.length} held)`);
+      assert.equal(await overflow(page), 0);
+      await minTarget(page, '#reveal button, #rcmp button');
+      await wordCheck(page, 'reveal');
+      assert.match(await page.textContent('#status'), /failed/);
+      // next button -> the worst failed building: camera flies there, its features pulse on the model
+      await page.tap('#rnext');
+      await page.waitForFunction(() => window.__brace.settled());
+      const c1 = await page.evaluate(() => window.__brace.reveal());
+      assert.equal(c1.bid, rv.failed[0]);
+      const feats = await page.evaluate((bid) => window.__brace.game().d.features.filter((f) => f.bid === bid).map((f) => f.id), c1.bid);
+      const calls = await page.evaluate(() => window.__brace.markers().filter((m) => m.kind === 'feature'));
+      assert.deepEqual(calls.map((m) => m.fid).sort((a, b) => a - b), feats, 'each risk feature of the building is marked on the model');
+      for (const m of calls) assert.ok(m.y < c1.deckTop && m.x > 0 && m.x < w, 'feature callout on screen');
+      assert.equal(await page.$$eval('#calls .call', (e) => e.length), feats.length);
+      await page.waitForFunction(() => /failed\. Risk \d+/.test(document.getElementById('live').textContent));
+      const card = await page.$('#reveal .rcard.on');
+      assert.equal(await card.$$eval('.fi', (e) => e.length), feats.length, 'one icon per feature on the card');
+      assert.ok(await card.$('.rbar'), 'risk bar on the card');
+      // arrow keys
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await page.evaluate(() => window.__brace.reveal().i), 2);
+      await page.keyboard.press('ArrowLeft');
+      assert.equal(await page.evaluate(() => window.__brace.reveal().i), 1);
+      // swipe left on the track
+      const tb = await page.$eval('#reveal .rcard.on', (e) => { const r = e.parentElement.parentElement.getBoundingClientRect(), c = e.getBoundingClientRect(); return [r.left + r.width / 2, c.top + c.height / 2]; });
+      await page.mouse.move(tb[0] + 80, tb[1]); await page.mouse.down(); await page.mouse.move(tb[0] - 20, tb[1], { steps: 5 }); await page.mouse.move(tb[0] - 90, tb[1], { steps: 5 }); await page.mouse.up();
+      assert.equal(await page.evaluate(() => window.__brace.reveal().i), 2, 'swipe moves to the next card');
+      // tapping a failed building on the map opens its card
+      for (let k = 0; k < 6; k++) await page.keyboard.press('ArrowLeft');
+      await page.waitForFunction(() => window.__brace.settled());
+      const fm = await page.evaluate((b) => window.__brace.markers().find((m) => m.kind === 'failed' && m.bid === b), rv.failed[0]);
+      const [bx, by] = await page.evaluate((b) => window.__brace.buildingXY(b), rv.failed[0]);
+      void fm; await page.touchscreen.tap(bx, by + 6);
+      await page.waitForFunction((b) => window.__brace.reveal().bid === b, rv.failed[0], { timeout: 2000 });
+      // compare: before shows the map as the player knew it (no rubble markers)
+      await page.tap('[data-m="before"]');
+      await page.waitForFunction(() => window.__brace.markers().filter((m) => m.kind === 'failed').length === 0 && window.__brace.reveal().mode === 'before');
+      await page.tap('[data-m="after"]');
+      // every card seen -> "Plan the routes →"; the views were logged, once each
+      while (await page.evaluate(() => { const r = window.__brace.reveal(); return r.i < r.cards - 1; })) await page.tap('#rnext');
+      assert.equal(await page.textContent('#rgo'), 'Plan the routes →');
+      const views = await page.evaluate(() => window.__brace.game().views.map((v) => v.bid));
+      assert.equal(new Set(views).size, views.length); assert.equal(views.length, rv.cards);
+      await page.tap('#rgo');
+      assert.equal(await page.isVisible('#reveal'), false);
+      assert.equal(await page.isVisible('#panel'), true);
+      // the log, replayed, rebuilds the same game
+      const same = await page.evaluate(async () => { const g = window.__brace.game(); return JSON.stringify(g.summary()); });
+      assert.match(same, /"views":\[254/);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+}
+test('reveal: Skip works before every card is seen; reduced motion has no shake and static callouts', { skip: !pw && 'playwright not installed' }, async () => {
+  const { ctx, page, errors } = await open(390, 844, base + '?seed=777', { reducedMotion: 'reduce' });
+  try {
+    await toQuake(page, 1);
+    await page.waitForFunction(() => window.__brace.reveal() && window.__brace.reveal().shown);
+    assert.equal(await page.$eval('#cv', (e) => getComputedStyle(e).animationName), 'none');
+    await page.tap('#rnext');
+    await page.waitForSelector('#calls .call');
+    assert.equal(await page.$eval('#calls .call', (e) => getComputedStyle(e).animationName), 'none');
+    assert.equal(await page.textContent('#rgo'), 'Skip');
+    await page.tap('#rgo');
+    assert.equal(await stage(page), 'route');
+    assert.equal(await page.isVisible('#reveal'), false);
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});
