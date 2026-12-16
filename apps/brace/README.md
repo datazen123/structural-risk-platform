@@ -27,8 +27,8 @@ python3 scripts/bundle-brace.py                  # -> dist-brace-single/index.ht
 
 `?seed=N` pins the first district (tests, shared challenges).
 
-Measured 2026-12-16 at v0.3.0: single-file bundle 64.2 KB gz (199.6 KB raw);
-deployed first visit (the service-worker shell, icons included) 92.3 KB gz.
+Measured 2026-12-16 at v0.3.0 (`ca5aa12`): single-file bundle 64.2 KB gz (199.6 KB
+raw); deployed first visit (the service-worker shell, icons included) 92.6 KB gz.
 C1 budget is 200 KB. (v0.2.0: 52.4 and 79.3 KB gz; v0.1.0: 42.0 and 67.1.)
 
 ## Design

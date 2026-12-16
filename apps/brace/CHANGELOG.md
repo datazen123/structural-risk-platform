@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
-## [0.3.0] — 2026-12-16
+## [0.3.0] — 2026-12-16 (merge `ca5aa12`)
 Owner playtest P031: the post-quake paragraph modal covered the map and did
 not show which buildings were at higher risk, or why.
 ### Added

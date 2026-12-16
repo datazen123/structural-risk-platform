@@ -9,6 +9,7 @@ rights: `git push origin --tags`.
 |---|---|---|---|---|
 | brace-v0.1.0 | `b95eb6e` | 2026-12-16 | First playable MVP: Spot (5 risk types at once), Score + heat map, Route, Triage; City + Grove skins | claude.ai artifact "Brace: Before the Quake (prototype)", version 1797428022-d274 |
 | brace-v0.2.0 | `dadf253` (merge of `feature/brace-adaptive`) | 2026-12-16 | Onboarding + adaptive difficulty: 15–20 s one-type tutorial with hint flash, short rounds adding one risk type at a time, per-type skill model (levels 1–5, persisted), telemetry v1 | claude.ai artifact "Brace: Before the Quake (prototype)", version 1797433915-5871 (2026-12-16) |
+| brace-v0.3.0 | `ca5aa12` (merge of `feature/brace-quake-reveal`) | 2026-12-16 | In-world quake reveal replaces the paragraph modal: outcome marks on a true-risk heat map, overview + per-building cards that fly the camera and pulse risk features in 3D, Before/After compare; show-don't-tell pass (risk bars, weight diagram, animated route example, supply icons); 25-word overlay limit in tests; REVEAL event (log v2). 64.2 KB gz single file, 92.6 KB gz deployed first visit | pending republish |
 
 ## Playtest log
 
@@ -18,6 +19,10 @@ rights: `git push origin --tags`.
   difficulty that adapts to detected skill. Logged as P030; addressed in v0.2.0
   (`docs/design-onboarding-dda.md`). Next: a real first-timer playtest on a phone
   to replace the synthetic timing model.
+- **2026-12-16, owner, iPhone, v0.2.0:** the post-quake sheet was a paragraph over
+  the map. "This needs to show me exactly which buildings were at higher risk, and
+  why." Logged as P031; addressed in v0.3.0 (`docs/design-quake-reveal.md`,
+  `docs/ux-principles.md`).
 
 ## HD presentation tier (unversioned preview)
 
