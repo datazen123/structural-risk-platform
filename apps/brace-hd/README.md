@@ -59,7 +59,7 @@ post chain.
 | `src/world/artbible.js` | Palettes, scale ranges, forbidden classes per skin, budgets. |
 | `src/render/world.js` | three.js renderer: merged boxes, instanced kit parts, building-state texture (collapse, heat), effects, post chain, scene export for the linter. |
 | `src/render/kit.js` | Loads a kit .glb (meshopt) into one geometry per part. |
-| `src/main.js` | UI, input, stage flow (from the MVP), 2D overlay, test hooks, **`spotRoundConfig()` seam**. |
+| `src/main.js` | UI, input, stage flow (from the MVP), 2D overlay, test hooks, **`spotRoundConfig()` seam** (wired to `game.roundConfig()` and the shared `adapt.js` since HD 0.2.0), quake reveal (shared `reveal.js` + `deck.js`). |
 | `src/audio.js`, `src/share.js` | WebAudio synth; daily seed and share card. |
 | `../../tools/assets/` | bpy kit generator, gltf-transform compression, ASSETS.md writer. |
 | `../../tools/worldlint/` | 12-rule linter, CLI, screenshot rubric pass. |

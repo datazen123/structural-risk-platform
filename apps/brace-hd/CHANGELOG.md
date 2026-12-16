@@ -1,5 +1,26 @@
 # Changelog: Brace HD
 
+## [0.2.0] — 2026-12-16 (with brace-v0.3.0)
+P031 (show which buildings were at risk, and why) and P030 (start easy, adapt) in HD.
+### Added
+- Quake reveal in 3D on the shared model and deck (`apps/brace/src/reveal.js`, `deck.js`): after the
+  collapse plays, true-risk heat tint on every building, heat rings on the ground, dashed red
+  silhouettes over the rubble with ✕ pins, shields on braced buildings that held, feature callouts
+  anchored at their 3D positions, Before/After heat compare, REVEAL events, `__brace.markers()`.
+- Adaptive Spot rounds through the `spotRoundConfig()` seam (`game.roundConfig()` + shared
+  `adapt.js`): soft-storey tutorial with a "Like this" ring and a 3D sparkle, one new type per round,
+  auto-hints, level pips, round result cards, Settings → Training (Reset, Skip to the block); the skill
+  persists in `localStorage['brace.skill']`, shared with the MVP. The daily seed is never swapped for a
+  tutorial seed.
+### Changed
+- Score panel and "How it's scored" use the shared stacked risk bar and weight diagram.
+- The hint ring stays for at least 10 drawn frames as well as 1.2 s, so a slow first frame does not
+  swallow it.
+### Removed
+- The 90 s all-types hunt as the default Spot (it is now the level-5 round) and the post-quake
+  paragraph sheet.
+
+
 ## Unreleased → HD
 
 ### Added
