@@ -1,0 +1,822 @@
+// Bootstrap, input and UI. The game itself is game.js (pure); this file turns
+// touches into quantised events, feeds them to game.apply(), and draws.
+import { Game, SPOT_SECONDS, BRACES } from './game.js';
+import { View, fitCam, heatColor } from './view.js';
+import { quantCam, quantTap, LIMITS } from './cam.js';
+import { EV, cocoExport, toB64 } from './tele.js';
+import { SKINS, skinById, CLS_COLOR, icon } from './skins.js';
+import { WEIGHTS, base, aggregate, screening, FLAG_AT } from './risk.js';
+import { Flow, stepEdge } from './evac.js';
+import { DEADLINE, POINTS, solve } from './triage.js';
+import { NAME, TITLE } from './config.js';
+
+const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* sandboxed: fine */ } }
+};
+const reduced = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+
+// ---------------------------------------------------------------- viewport
+(function fitViewport() {
+  const vv = window.visualViewport, app = $('app');
+  const sync = () => {
+    const h = Math.round(vv ? vv.height : innerHeight), w = Math.round(vv ? vv.width : innerWidth);
+    if (h > 0) { app.style.height = h + 'px'; app.style.width = w + 'px'; }
+    if (typeof view !== 'undefined' && view) { view.resize(); layout(); dirty(); }
+  };
+  if (vv) vv.addEventListener('resize', sync);
+  addEventListener('resize', sync);
+  addEventListener('orientationchange', () => setTimeout(sync, 250));
+  setTimeout(sync, 0);
+})();
+
+// ---------------------------------------------------------------- state
+const view = new View(/** @type {HTMLCanvasElement} */ ($('cv')));
+let skin = skinById(store.get('brace.skin') || 'city');
+let hazard = store.get('brace.hazard') === 'flood' ? 'flood' : 'quake';
+/** @type {Game} */ let game;
+let cam = { tx: 150, ty: 150, yaw: 0.5, pitch: 0.95, dist: 300 }, goal = null;
+let tool = 2, sel = -1, draftHood = 0, draft = [], selTok = -1;
+let clockMs = 0, lastNow = 0, paused = false, running = false;
+let pulses = [], flow = null, flowAcc = 0, needDraw = true, raf = 0;
+const inset = { top: 0, bottom: 0 };
+
+const ann = (msg) => { const el = $('live'); el.textContent = ''; setTimeout(() => { el.textContent = msg; }, 30); };
+let toastT = 0;
+function toast(msg, kind = '') {
+  const el = $('toast'); el.textContent = msg; el.className = kind; clearTimeout(toastT);
+  toastT = setTimeout(() => { el.className = 'off'; }, 1800);
+  ann(msg);
+}
+const tds = () => Math.min(65535, Math.round(clockMs / 100));
+const W = () => skin.words;
+
+function applySkin() {
+  const r = document.documentElement.style;
+  for (const [k, v] of Object.entries(skin.ui)) r.setProperty(k, v);
+  r.setProperty('--font', skin.font);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', skin.ui['--bg']);
+  $('tagline').textContent = skin.words.tagline;
+  document.querySelectorAll('.hz').forEach((e) => { e.textContent = W().hazard[hazard]; });
+  buildTools(); segs(); if (game) { renderStage(); } dirty();
+}
+
+// ---------------------------------------------------------------- game flow
+function newGame(seed) {
+  game = new Game(seed, { hazard, skin: SKINS.indexOf(skin) });
+  clockMs = 0; sel = -1; draft = []; draftHood = 0; selTok = -1; flow = null; pulses = [];
+  const A = view.area(insetFor('spot'));
+  cam = fitCam(game.d, A.aspect, 0.92, 0.55, 0.0);
+  cam.dist *= 0.5;
+  goal = null;
+  running = !$('intro').hidden ? false : true; paused = false;
+  renderStage();
+  ann(`${W().stage[0]}: find risky features. ${game.d.features.length} to find.`);
+}
+function insetFor(stage) {
+  const top = 64;
+  if (stage === 'spot') return { top, bottom: ($('tools').offsetHeight || 120) };
+  if (stage === 'triage') return { top, bottom: Math.round(view.H * 0.6) };
+  return { top, bottom: Math.min(Math.round(view.H * 0.46), $('panel').offsetHeight || 260) };
+}
+function layout() {
+  if (!game) return;
+  const st = game.stage;
+  const ins = insetFor(st === 'done' ? 'route' : st);
+  inset.top = ins.top; inset.bottom = ins.bottom;
+  $('camctl').style.top = '';
+  $('camctl').style.bottom = (ins.bottom + 10) + 'px';
+  if (st === 'route' || st === 'triage' || st === 'done') frameTop(true);
+}
+function frameTop(instant) {
+  const A = view.area(inset);
+  const c = fitCam(game.d, A.aspect, 1.22, 0, 0.015, 14);
+  if (instant || reduced.matches) { cam = c; goal = null; } else goal = c;
+}
+
+function renderStage() {
+  const st = game.stage;
+  const idx = { spot: 0, score: 1, route: 2, triage: 3, done: 3 }[st];
+  $('stagenum').textContent = String(idx + 1);
+  $('stagename').textContent = W().stage[idx];
+  $('tools').hidden = st !== 'spot';
+  $('camctl').hidden = !(st === 'spot' || st === 'score');
+  $('panel').hidden = st === 'spot';
+  $('clock').textContent = '';
+  if (st === 'spot') spotHud();
+  if (st === 'score') scorePanel();
+  if (st === 'route') routePanel();
+  if (st === 'triage' || st === 'done') triagePanel();
+  layout();
+  dirty();
+}
+
+// ---------------------------------------------------------------- SPOT
+function buildTools() {
+  const row = $('toolrow');
+  row.innerHTML = '';
+  W().feature.forEach((name, k) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'tool'; b.id = 'tool' + k;
+    b.style.setProperty('--c', CLS_COLOR[k]);
+    b.setAttribute('aria-pressed', String(k === tool));
+    b.innerHTML = `<span class="ic">${icon(k, 24)}</span><span>${name}</span>`;
+    b.addEventListener('click', () => { tool = k; buildTools(); });
+    row.appendChild(b);
+  });
+  $('hint').innerHTML = `<span style="color:${CLS_COLOR[tool]}">●</span><span><b>${W().feature[tool]}:</b> ${W().featureHint[tool]}. Tap it on the map.</span>`;
+}
+function spotHud() {
+  const s = game.spotStats();
+  $('status').textContent = `${s.found} of ${s.total} found · ${s.taps} taps`;
+  const left = Math.max(0, SPOT_SECONDS - Math.floor(clockMs / 1000));
+  $('clock').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  $('clock').className = left <= 10 ? 'low' : '';
+}
+function spotTap(px, py) {
+  const A = view.area(inset);
+  const [u, v] = view.norm(px, py, inset);
+  if (u < 0 || u > 1 || v < 0 || v > 1) return;
+  const q = quantCam(cam, A.aspect), [su, sv] = quantTap(u, v);
+  const r = game.apply([EV.LABEL, tds(), tool, su, sv, ...q]);
+  if (!r) return;
+  const nm = W().feature[tool];
+  pulses.push({ px, py, at: performance.now(), r: r.result, fid: r.fid });
+  if (r.result === 'hit') toast(`${nm}: found! +10`, 'good');
+  else if (r.result === 'repeat') toast(`Already labelled`);
+  else if (r.result === 'wrong') toast(`Something is there, but not a ${nm.toLowerCase()}`, 'bad');
+  else toast(r.bid >= 0 ? `No ${nm.toLowerCase()} on that ${W().building}` : 'Nothing there', 'bad');
+  const s = game.spotStats();
+  spotHud();
+  if (s.found === s.total) endSpot();
+  dirty();
+}
+function endSpot() {
+  if (game.stage !== 'spot') return;
+  game.apply([EV.END_SPOT, tds()]);
+  const s = game.spotStats();
+  const stars = s.recall >= 80 && s.precision >= 80 ? 3 : s.recall >= 50 ? 2 : 1;
+  showResult(`<div class="kicker">${W().stage[0]} complete</div><h2>You found ${s.found} of ${s.total}</h2>
+    <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
+    <dl class="stat"><div><dt>Found (recall)</dt><dd>${s.recall}%</dd></div><div><dt>Accurate (precision)</dt><dd>${s.precision}%</dd></div></dl>
+    <p>Missed features now show as dashed rings. Every tap was saved as a label on this device.</p>`,
+    'Next: score the blocks', () => { renderStage(); });
+}
+
+// ---------------------------------------------------------------- SCORE
+function tints() {
+  const sc = game.scores(), t = {};
+  for (const b of game.d.buildings) {
+    const h = heatColor(skin, sc[b.id].score), r = skin.roof(b);
+    t[b.id] = mix(skin.wall(b), h, 0.55);
+    if (r) t['r' + b.id] = mix(r.color, h, 0.6);
+  }
+  return t;
+}
+function mix(a, b, k) {
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const c = (s) => Math.round(((pa >> s) & 255) * (1 - k) + ((pb >> s) & 255) * k);
+  return '#' + ((1 << 24) | (c(16) << 16) | (c(8) << 8) | c(0)).toString(16).slice(1);
+}
+function scorePanel() {
+  const P = $('panel');
+  const ag = aggregate(game.d, game.scores());
+  const legend = `<div class="legend"><span><i style="background:${skin.world.heat[0]}"></i>Low</span><span><i style="background:${skin.world.heat[1]}"></i>Moderate</span><span><i style="background:${skin.world.heat[2]}"></i>High: look closer</span></div>`;
+  const hoods = `<div class="kv">${ag.hoods.map((h) => `<span class="tag ${h.mean >= FLAG_AT ? 'hi' : ''}">${W().hoods[h.id]} ${h.mean}${h.high ? ` · ${h.high} flagged` : ''}</span>`).join('')}</div>`;
+  if (!game.changed) {
+    const c = game.change, b = game.d.buildings[c.bid];
+    $('status').textContent = 'New imagery arrived';
+    P.innerHTML = `<h2>Something changed</h2><div class="card">New imagery shows a <b>${W().feature[0].toLowerCase()}</b> added to ${W().building} ${b.id} since your survey. Scores re-run whenever a ${W().building} changes.</div>
+      ${legend}<div class="row"><button class="btn" id="ack" type="button">Update the map</button></div>`;
+    $('ack').onclick = () => {
+      const r = game.apply([EV.ACK, tds()]);
+      if (!r) return;
+      sel = r.bid; focusBuilding(r.bid);
+      toast(`${W().building[0].toUpperCase() + W().building.slice(1)} ${r.bid}: ${r.before} → ${r.after}`);
+      scorePanel(); dirty();
+    };
+    return;
+  }
+  $('status').textContent = `${BRACES - game.braced.size} of ${BRACES} braces left`;
+  let selHtml = `<p>Block colours show the average score. Tap a ${W().building} to see its score, then brace up to ${BRACES} before the ${W().hazard[hazard]}.</p>`;
+  if (sel >= 0) {
+    const b = game.d.buildings[sel], s = game.scores()[sel];
+    const parts = s.parts.map(([c, p]) => `${W().feature[c]} +${p}`).join(' · ');
+    const on = game.braced.has(sel), hosp = b.use === 'hospital';
+    selHtml = `<div class="card"><div class="row" style="justify-content:space-between"><b>${hosp ? W().origin : W().building[0].toUpperCase() + W().building.slice(1) + ' ' + b.id}</b><span class="tag ${s.score >= FLAG_AT ? 'hi' : ''}">Score ${s.score}</span></div>
+      <div style="font-size:12.5px;color:var(--ink2);margin:4px 0 8px">Height ${b.storeys + (b.added ? 1 : 0)} storeys +${base(b)}${parts ? ' · ' + parts : ' · nothing spotted'}<br>${screening(s.score)}</div>
+      ${hosp ? '<div style="font-size:12.5px;color:var(--ink3)">The hospital is already on the retrofit list.</div>' :
+      `<button class="btn ${on ? 'alt' : ''} wide" id="brace" type="button" aria-pressed="${on}">${on ? 'Remove brace' : `${W().brace} this ${W().building}`}</button>`}</div>`;
+  }
+  P.innerHTML = `${selHtml}${hoods}${legend}
+    <div class="row"><button class="btn alt" id="how" type="button" style="flex:none">Scoring</button><button class="btn" id="quake" type="button">${hazard === 'flood' ? 'Bring the flood' : 'Trigger the quake'}</button></div>`;
+  $('how').onclick = howCard;
+  $('quake').onclick = quake;
+  const br = document.getElementById('brace');
+  if (br) br.onclick = () => {
+    const r = game.apply([EV.BRACE, tds(), sel]);
+    if (!r) { toast(`All ${BRACES} braces used. Remove one first.`, 'bad'); return; }
+    toast(r.on ? `${W().braced}: ${W().building} ${sel}` : 'Brace removed', r.on ? 'good' : '');
+    scorePanel(); dirty();
+  };
+  requestAnimationFrame(layout);
+}
+function focusBuilding(bid) {
+  const b = game.d.buildings[bid];
+  goal = { ...cam, tx: (b.x0 + b.x1) / 2, ty: (b.y0 + b.y1) / 2, dist: Math.min(cam.dist, 270) };
+  if (reduced.matches) { cam = goal; goal = null; }
+}
+function howCard() {
+  const rows = W().feature.map((f, k) => `<tr><td><span style="color:${CLS_COLOR[k]}">●</span> ${f}</td><td>+${WEIGHTS[k]}</td></tr>`).join('');
+  showResult(`<h2>How this is scored</h2>
+    <div class="honest">This is a game score, not an engineering assessment. Like a rapid visual screening, it can only suggest a closer look by an engineer. It never says a building is safe.</div>
+    <table class="w"><tr><td>Base: 8 + 3 per storey</td><td>8–32</td></tr>${rows}<tr><td>Flag for a closer look at</td><td>${FLAG_AT}+</td></tr></table>
+    <p>Only features you spotted count. Blocks and neighbourhoods show the average of their ${W().building}s. Bracing cuts a ${W().building}'s chance of failing in the game's simulated ${W().hazard[hazard]} by 60%. Roof mass has a low weight because the evidence for it is weaker.</p>`, 'Got it', () => {});
+}
+function quake() {
+  const o = game.apply([EV.QUAKE, tds()]);
+  if (!o) return;
+  sel = -1; draftHood = 0; draft = [game.d.hoods[0].node];
+  renderStage();
+  const fell = o.collapsed.size, shut = o.blocked.size;
+  const missed = [...o.collapsed].filter((b) => game.scores()[b].score < FLAG_AT).length;
+  showResult(`<div class="kicker">The ${W().hazard[hazard]}</div><h2>${fell} ${W().building}${fell === 1 ? '' : 's'} failed</h2>
+    <p>${shut} street${shut === 1 ? ' is' : 's are'} closed (red ✕)${o.cleared.size ? `; crews cleared ${o.cleared.size} more so nobody is cut off` : ''}.
+    ${game.braced.size ? `Your ${game.braced.size} braced ${W().building}${game.braced.size === 1 ? '' : 's'} had a much lower chance of failing.` : ''}
+    ${missed ? `${missed} of the failures had not been flagged from what you spotted.` : ''}</p>
+    <p>Now draw an escape route from each neighbourhood to open space.</p>`, 'Plan the routes', () => {});
+}
+
+// ---------------------------------------------------------------- ROUTE
+const HOOD_COL = ['#2b6cb0', '#c2185b', '#2f855a'];
+function routePanel() {
+  const d = game.d, P = $('panel');
+  const done = game.routes.filter(Boolean).length;
+  $('status').textContent = `${done} of ${d.hoods.length} routes drawn`;
+  const chips = d.hoods.map((h) => {
+    const rt = game.routes[h.id];
+    return `<button type="button" class="tok ${h.id === draftHood ? 'sel' : ''}" data-hood="${h.id}" style="--c:${HOOD_COL[h.id]}"><span class="dot">${rt ? '✓' : h.id + 1}</span>${W().hoods[h.id]}<small>${h.pop}</small></button>`;
+  }).join(' ');
+  const h = d.hoods[draftHood];
+  P.innerHTML = `<p style="margin-bottom:8px">Tap street corners one by one, from <b style="color:${HOOD_COL[draftHood]}">${W().hoods[draftHood]}</b>'s meeting point to a green open space. Avoid red ✕ streets; narrow streets are slow.</p>
+    <div class="kv" role="group" aria-label="Neighbourhoods">${chips}</div>
+    <div class="row"><button class="btn alt" id="undo" type="button">Undo</button><button class="btn alt" id="clear" type="button">Clear</button><button class="btn" id="run" type="button" ${done ? '' : 'disabled'}>Evacuate</button></div>`;
+  P.querySelectorAll('[data-hood]').forEach((b) => b.addEventListener('click', () => {
+    draftHood = +b.getAttribute('data-hood');
+    const rt = game.routes[draftHood];
+    draft = rt ? rt.nodes.slice() : [d.hoods[draftHood].node];
+    routePanel(); dirty();
+  }));
+  $('undo').onclick = () => {
+    if (game.routes[draftHood]) { game.apply([EV.CLEAR, tds(), draftHood]); draft = draft.slice(0, -1); }
+    else if (draft.length > 1) draft.pop();
+    routePanel(); dirty();
+  };
+  $('clear').onclick = () => { game.apply([EV.CLEAR, tds(), draftHood]); draft = [h.node]; routePanel(); dirty(); };
+  $('run').onclick = runEvac;
+  requestAnimationFrame(layout);
+}
+function nodeAt(px, py) {
+  let best = -1, bd = 30;
+  for (const n of game.d.nodes) {
+    const [x, y, z] = view.P(n.x, n.y, 0);
+    if (z <= 0) continue;
+    const dd = Math.hypot(x - px, y - py);
+    if (dd < bd) { bd = dd; best = n.id; }
+  }
+  return best;
+}
+function routeTap(px, py) {
+  const d = game.d, n = nodeAt(px, py);
+  if (n < 0) return;
+  if (game.routes[draftHood]) { toast('Route done. Clear it to redraw, or pick another neighbourhood.'); return; }
+  const i = draft.indexOf(n);
+  if (i >= 0) { draft = draft.slice(0, i + 1); dirty(); return; }
+  const end = draft[draft.length - 1];
+  const e = d.edges.findIndex((ed) => (ed.a === end && ed.b === n) || (ed.b === end && ed.a === n));
+  if (e < 0) { toast('Pick a corner next to the end of your route'); return; }
+  if (stepEdge(d, game.outcome.blocked, end, n) < 0) { toast('That street is blocked', 'bad'); return; }
+  draft.push(n);
+  const sp = d.spaces.findIndex((s) => s.entry.includes(n));
+  if (sp >= 0) {
+    const r = game.apply([EV.ROUTE, tds(), draftHood, sp, draft.length, ...draft]);
+    if (r) {
+      toast(`${W().hoods[draftHood]} → ${W().space[d.spaces[sp].kind]}: ${(draft.length - 1) * d.P} m`, 'good');
+      const next = d.hoods.findIndex((hh) => !game.routes[hh.id]);
+      if (next >= 0) { draftHood = next; draft = [d.hoods[next].node]; }
+    }
+  }
+  routePanel(); dirty();
+}
+function runEvac() {
+  const routes = game.routes.filter(Boolean);
+  const r = game.apply([EV.EVAC, tds()]);
+  if (!r) return;
+  flow = new Flow(game.d, game.outcome.blocked, routes);
+  flowAcc = 0;
+  $('panel').innerHTML = `<h2>Evacuating…</h2><p id="flowtxt" aria-live="off">0 of ${flow.total} ${W().residents} safe</p><div class="bar"><i id="flowbar" style="width:0"></i></div>
+    <div class="row" style="margin-top:10px"><button class="btn alt" id="skip" type="button">Skip to result</button></div>`;
+  $('skip').onclick = () => { while (!flow.done) flow.step(); };
+  if (reduced.matches) while (!flow.done) flow.step();
+  dirty();
+}
+function flowTick(dt) {
+  if (!flow) return;
+  if (!flow.done) {
+    flowAcc += dt * 60;                 // one simulated minute per real second
+    while (flowAcc >= 1 && !flow.done) { flow.step(); flowAcc--; }
+    const res = flow.result();
+    const t = document.getElementById('flowtxt');
+    if (t) t.textContent = `${res.evac} of ${res.total} ${W().residents} safe · ${Math.floor(flow.t / 60)}:${String(flow.t % 60).padStart(2, '0')} of 10:00`;
+    const b = document.getElementById('flowbar'); if (b) b.style.width = res.pct + '%';
+    $('clock').textContent = `${Math.floor(flow.t / 60)}:${String(flow.t % 60).padStart(2, '0')}`;
+  }
+  if (flow.done && !flow.shown) {
+    flow.shown = true;
+    const e = game.evac;
+    const stars = e.pct >= 85 ? 3 : e.pct >= 55 ? 2 : 1;
+    const per = game.d.hoods.map((h) => `<tr><td>${W().hoods[h.id]}${game.routes[h.id] ? '' : ' (no route)'}</td><td>${e.perHood[h.id]} / ${h.pop}</td></tr>`).join('');
+    showResult(`<div class="kicker">${W().stage[2]} complete</div><h2>${e.evac} of ${e.total} reached safety in 10 minutes</h2>
+      <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
+      <table class="w">${per}</table>${e.turned ? `<p>${e.turned} were turned away from a full open space.</p>` : ''}
+      <p>Shorter routes on wide streets, spread across both open spaces, get more people out.</p>`,
+      'Next: move the patients', () => { flow = null; renderStage(); });
+  }
+}
+
+// ---------------------------------------------------------------- TRIAGE
+const TYPE_COL = { icu: '#c2185b', surgery: '#d9480f', dialysis: '#2b6cb0', general: '#2f855a', water: '#0284c7', food: '#a16207', power: '#7c3aed' };
+function tokLabel(t) { return t.kind === 'truck' ? W().truck[t.type] : W().patient[t.type]; }
+function late(i) {
+  const t = game.sc.tokens[i], a = game.assign[i];
+  return t.kind === 'patient' && a >= 0 && game.sc.dests[a].etaP > DEADLINE[t.type];
+}
+const glyph = (t) => (t.kind === 'truck' ? '▣' : String(POINTS[t.type]));
+/** Waiting groups of one type collapse into one chip with a count. */
+function yardHtml() {
+  const sc = game.sc, seen = new Map();
+  sc.tokens.forEach((t, i) => {
+    if (game.assign[i] >= 0) return;
+    const k = t.kind + t.type;
+    if (!seen.has(k)) seen.set(k, { t, i, n: 0, sel: false });
+    const g = seen.get(k); g.n++;
+    if (selTok === i) g.sel = true;
+  });
+  return [...seen.values()].map(({ t, i, n, sel }) => {
+    const id = sel ? selTok : i;
+    const sub = t.kind === 'truck' ? 'supply' : `≤${DEADLINE[t.type]} min`;
+    return `<button type="button" class="tok ${sel ? 'sel' : ''}" data-tok="${id}" style="--c:${TYPE_COL[t.type]}" aria-pressed="${sel}" aria-label="${tokLabel(t)}, ${n} waiting, ${sub}"><span class="dot">${glyph(t)}</span><span class="tl"><b>${tokLabel(t)}</b><small>${sub}${n > 1 ? ' · ×' + n : ''}</small></span></button>`;
+  }).join('');
+}
+function triagePanel() {
+  const sc = game.sc, P = $('panel'), done = game.stage === 'done';
+  const sup = new Set();
+  sc.tokens.forEach((t, i) => { const a = game.assign[i]; if (t.kind === 'truck' && a >= 0 && sc.dests[a].etaT != null) sup.add(a + ':' + t.type); });
+  const can = selTok >= 0 ? sc.dests.map((_, k) => game.check(selTok, k).ok) : [];
+  const dests = sc.dests.map((D, k) => {
+    const used = sc.tokens.filter((t, i) => t.kind === 'patient' && game.assign[i] === k).length;
+    const inn = sc.tokens.map((t, i) => (game.assign[i] === k
+      ? `<button type="button" class="pin ${selTok === i ? 'sel' : ''} ${late(i) ? 'late' : ''}" data-tok="${i}" style="--c:${TYPE_COL[t.type]}" aria-label="${tokLabel(t)}${late(i) ? ', arrives late' : ''}. Tap to move.">${glyph(t)}</button>` : '')).join('');
+    const eta = D.etaP == null ? '<b style="color:var(--bad)">Cut off by closed roads</b>'
+      : `Patients ${D.etaP} min · trucks ${D.etaT == null ? 'cut off' : D.etaT + ' min'}`;
+    const needs = D.needs.map((n) => `<span class="need ${sup.has(k + ':' + n) ? 'met' : ''}">${sup.has(k + ':' + n) ? '✓' : 'needs'} ${W().truck[n].toLowerCase()}</span>`).join(' ');
+    const acc = D.kind === 'shelter' ? `${W().patient.general} only` : 'any group';
+    return `<div class="dest ${D.etaP == null ? 'cut' : ''} ${can[k] ? 'can' : ''}" data-dest="${k}" role="button" tabindex="0" aria-label="Send to ${W().dest[k]}">
+      <div class="h"><span>${W().dest[k]}</span><span class="beds">${used}/${D.beds} beds</span></div>
+      <div class="m">${eta} · takes ${acc}</div><div class="needs">${needs}</div>${inn ? `<div class="in">${inn}</div>` : ''}</div>`;
+  }).join('');
+  const sent = game.assign.filter((a) => a >= 0).length;
+  $('status').textContent = done ? 'Dispatched' : `${sent} of ${sc.tokens.length} sent`;
+  const yard = yardHtml();
+  P.innerHTML = `<p class="lead">${selTok >= 0 ? `Now tap where <b>${tokLabel(sc.tokens[selTok])}</b> should go.` : `<b>${W().origin}</b> lost power and water. Tap or drag each group to a place that can take it in time. ICU needs power, dialysis needs water.`}</p>
+    <div id="yard" aria-label="Waiting">${yard || '<span class="empty">Everyone has somewhere to go.</span>'}</div>
+    ${dests}
+    <div class="row"><button class="btn" id="dispatch" type="button" ${done ? 'disabled' : ''}>Dispatch</button></div>
+    <p class="fine">Numbers are priority points. All patients here are synthetic.</p>`;
+  P.querySelectorAll('[data-tok]').forEach((el) => bindTok(el));
+  P.querySelectorAll('[data-dest]').forEach((el) => {
+    el.addEventListener('click', (ev) => { if (ev.target.closest('[data-tok]')) return; placeAt(+el.getAttribute('data-dest')); });
+    el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); placeAt(+el.getAttribute('data-dest')); } });
+  });
+  $('yard').addEventListener('click', (ev) => { if (!ev.target.closest('[data-tok]') && selTok >= 0) placeAt(-1); });
+  $('dispatch').onclick = dispatch;
+}
+function placeAt(dest) {
+  if (selTok < 0 || game.stage !== 'triage') return;
+  const t = game.sc.tokens[selTok];
+  if (dest >= 0) {
+    const c = game.check(selTok, dest);
+    if (!c.ok) {
+      toast(c.why === 'cut' ? 'No road gets there' : c.why === 'full' ? 'No beds left there' : `${W().dest[dest]} cannot take ${tokLabel(t)}`, 'bad');
+      return;
+    }
+  }
+  const r = game.apply([EV.ASSIGN, tds(), selTok, dest + 1]);
+  if (!r) return;
+  if (r.late) toast(`${tokLabel(t)} will arrive too late`, 'bad');
+  else if (dest >= 0) toast(`${tokLabel(t)} → ${W().dest[dest]}`, 'good');
+  selTok = -1;
+  triagePanel();
+}
+function bindTok(el) {
+  const i = +el.getAttribute('data-tok');
+  let sx = 0, sy = 0, ghost = null, id = -1;
+  el.addEventListener('pointerdown', (e) => {
+    if (game.stage !== 'triage') return;
+    id = e.pointerId; sx = e.clientX; sy = e.clientY;
+    try { el.setPointerCapture(id); } catch {}
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    if (!ghost && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) {
+      ghost = /** @type {HTMLElement} */ (el.cloneNode(true)); ghost.classList.add('ghost'); $('app').appendChild(ghost);
+      selTok = i;
+    }
+    if (ghost) { ghost.style.left = (e.clientX - 40) + 'px'; ghost.style.top = (e.clientY - 22) + 'px'; }
+  });
+  const end = (e) => {
+    if (e.pointerId !== id) return;
+    id = -1;
+    if (ghost) {
+      ghost.remove(); ghost = null;
+      const tgt = document.elementFromPoint(e.clientX, e.clientY);
+      const dest = tgt && tgt.closest('[data-dest]');
+      if (dest) placeAt(+dest.getAttribute('data-dest'));
+      else if (tgt && tgt.closest('#yard')) placeAt(-1);
+      else { selTok = -1; triagePanel(); }
+      e.preventDefault();
+      el._dragged = true;
+    }
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', (e) => { if (ghost) { ghost.remove(); ghost = null; } id = -1; });
+  el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (el._dragged) { el._dragged = false; return; }
+    selTok = selTok === i ? -1 : i;
+    triagePanel();
+  });
+}
+function dispatch() {
+  const r = game.apply([EV.DISPATCH, tds()]);
+  if (!r) return;
+  triagePanel();
+  const best = game.best.score, pct = best ? Math.round((r.score / best) * 100) : 100;
+  const stars = pct >= 95 ? 3 : pct >= 75 ? 2 : 1;
+  const lost = r.rows.filter((x) => game.sc.tokens[x.tok].kind === 'patient' && x.pts === 0);
+  const why = { late: 'arrived too late', stayed: 'stayed behind', 'no-power': 'no power on arrival', 'no-water': 'no water on arrival', full: 'no bed', cut: 'cut off', accepts: 'wrong place' };
+  const lostHtml = lost.length ? `<p>${lost.map((x) => `${tokLabel(game.sc.tokens[x.tok])}: ${why[x.why] || x.why}`).join(' · ')}</p>` : '<p>Every group arrived in time with what it needed.</p>';
+  showResult(`<div class="kicker">${W().stage[3]} complete</div><h2>${r.score} of a possible ${best} points</h2>
+    <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>${lostHtml}`, 'See your summary', finalCard);
+  saveLocal();
+}
+function finalCard() {
+  const s = game.spotStats(), e = game.evac, t = game.triage;
+  const bytes = game.bytes();
+  showResult(`<div class="kicker">${game.d.name} · district #${game.seed.toString(16)}</div><h2>Your ${W().hazard[hazard]} plan</h2>
+    <table class="w"><tr><td>Features spotted</td><td>${s.found}/${s.total}</td></tr><tr><td>Label accuracy</td><td>${s.precision}%</td></tr>
+    <tr><td>${W().braced} ${W().building}s</td><td>${game.braced.size}</td></tr><tr><td>${W().building[0].toUpperCase() + W().building.slice(1)}s failed</td><td>${game.outcome.collapsed.size}</td></tr>
+    <tr><td>Evacuated in 10 min</td><td>${e.pct}%</td></tr><tr><td>Triage points</td><td>${t.score}/${game.best.score}</td></tr></table>
+    <p>Your ${game.labels.length} labels (${bytes.length} bytes of events) are stored on this device only. They are synthetic demo labels for a generated district.</p>
+    <div class="row"><button class="btn alt" id="fexport" type="button">Export labels</button><button class="btn alt" id="fsame" type="button">Replay district</button></div>`,
+  'Play a new district', () => newGame(rndSeed()));
+  $('fexport').onclick = () => { $('result').hidden = true; exportLabels(); };
+  $('fsame').onclick = () => { $('result').hidden = true; newGame(game.seed); };
+}
+function saveLocal() {
+  store.set('brace.last', JSON.stringify({ summary: game.summary(), log: toB64(game.bytes()) }));
+  store.set('brace.labels', JSON.stringify(cocoExport(game)));
+}
+
+// ---------------------------------------------------------------- sheets
+let resultNext = null;
+function showResult(html, btn, next) {
+  $('resultbox').innerHTML = html + `<button class="btn wide" id="resnext" type="button">${btn}</button>`;
+  resultNext = next;
+  $('result').hidden = false;
+  $('resnext').onclick = () => { $('result').hidden = true; const n = resultNext; resultNext = null; if (n) n(); };
+  ann($('resultbox').querySelector('h2')?.textContent || '');
+  $('resnext').focus({ preventScroll: true });
+}
+function exportLabels() {
+  const json = JSON.stringify(game ? cocoExport(game) : JSON.parse(store.get('brace.labels') || '{}'), null, 1);
+  $('exporttext').value = json;
+  $('exportsheet').hidden = false;
+}
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('exporttext').value); toast('Copied'); }
+  catch { $('exporttext').select(); toast('Select all and copy'); }
+};
+$('download').onclick = () => {
+  try {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([$('exporttext').value], { type: 'application/json' }));
+    a.download = `brace-labels-${game ? game.seed.toString(16) : 'last'}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+  } catch { toast('Download blocked here; use Copy', 'bad'); }
+};
+document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => { b.closest('.sheet').hidden = true; if (b.closest('#settings')) setPaused(false); }));
+function segs() {
+  const s = $('skinseg'), h = $('hazseg');
+  s.innerHTML = SKINS.map((k) => `<button type="button" data-skin="${k.id}" aria-pressed="${k === skin}">${k.name}</button>`).join('');
+  h.innerHTML = [['quake', 'Earthquake'], ['flood', 'Flood']].map(([id, n]) => `<button type="button" data-haz="${id}" aria-pressed="${id === hazard}">${n}</button>`).join('');
+  s.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { skin = skinById(b.getAttribute('data-skin')); store.set('brace.skin', skin.id); applySkin(); }));
+  h.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { hazard = b.getAttribute('data-haz') === 'flood' ? 'flood' : 'quake'; store.set('brace.hazard', hazard); segs(); toast('Applies to the next district'); }));
+  $('labelinfo').textContent = game ? `${game.labels.length} labels in this district, on this device only.` : 'No labels yet.';
+}
+$('mbtn').onclick = () => { segs(); $('settings').hidden = false; setPaused(true, true); };
+$('export').onclick = () => { $('settings').hidden = true; exportLabels(); };
+$('aboutbtn').onclick = () => { $('about').hidden = false; };
+$('aboutbtn2').onclick = () => { $('settings').hidden = true; $('about').hidden = false; };
+$('newgame').onclick = () => { $('settings').hidden = true; $('intro').hidden = true; newGame(rndSeed()); };
+$('begin').onclick = () => { $('intro').hidden = true; running = true; lastNow = 0; dirty(); };
+$('resume').onclick = () => setPaused(false);
+$('pbtn').onclick = () => setPaused(!paused);
+$('finish').onclick = () => { if (game && game.stage === 'spot') endSpot(); };
+function setPaused(v, quiet) {
+  if (!running) return;
+  paused = v;
+  $('pbtn').setAttribute('aria-pressed', String(v));
+  if (!quiet) $('paused').hidden = !v;
+  if (!v) $('paused').hidden = true;
+  ann(v ? 'Paused' : 'Resumed');
+  dirty();
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && running) setPaused(true); });
+addEventListener('keydown', (e) => {
+  if ((e.key === 'p' || e.key === 'P') && running) { e.preventDefault(); setPaused(!paused); }
+});
+// Seed choice only; the game itself never calls Math.random. ?seed=N pins the
+// first district (tests, shared challenges).
+let pinned = Number.parseInt(new URLSearchParams(location.search).get('seed') || '', 10);
+function rndSeed() {
+  if (Number.isFinite(pinned) && pinned >= 0) { const s = pinned >>> 0; pinned = NaN; return s; }
+  return (Math.random() * 0xffffffff) >>> 0;
+}
+
+// ---------------------------------------------------------------- camera controls
+const clampCam = (c) => {
+  c.pitch = Math.max(LIMITS.P0 + 0.25, Math.min(LIMITS.P1 - 0.05, c.pitch));
+  c.dist = Math.max(LIMITS.D0 + 10, Math.min(LIMITS.D1 - 50, c.dist));
+  c.tx = Math.max(LIMITS.X0 + 5, Math.min(LIMITS.X0 + LIMITS.XS - 5, c.tx));
+  c.ty = Math.max(LIMITS.X0 + 5, Math.min(LIMITS.X0 + LIMITS.XS - 5, c.ty));
+  return c;
+};
+const nudge = (f) => { const g = { ...(goal || cam) }; f(g); goal = clampCam(g); if (reduced.matches) { cam = goal; goal = null; } dirty(); };
+$('rotl').onclick = () => nudge((g) => { g.yaw -= Math.PI / 4; });
+$('rotr').onclick = () => nudge((g) => { g.yaw += Math.PI / 4; });
+$('zin').onclick = () => nudge((g) => { g.dist /= 1.35; });
+$('zout').onclick = () => nudge((g) => { g.dist *= 1.35; });
+
+// ---------------------------------------------------------------- pointer input on the map
+const ptrs = new Map();
+let gesture = null;
+const cv = $('cv');
+cv.addEventListener('pointerdown', (e) => {
+  if (!game || paused) return;
+  try { cv.setPointerCapture(e.pointerId); } catch {}
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
+  if (ptrs.size === 2) gesture = { kind: 'two', ...twoState(), cam: { ...cam } };
+  else if (ptrs.size === 1) gesture = { kind: 'one', moved: false, cam: { ...cam } };
+  goal = null;
+});
+function twoState() {
+  const [a, b] = [...ptrs.values()];
+  return { d: Math.hypot(a.x - b.x, a.y - b.y), ang: Math.atan2(b.y - a.y, b.x - a.x) };
+}
+cv.addEventListener('pointermove', (e) => {
+  const p = ptrs.get(e.pointerId);
+  if (!p || !gesture) return;
+  p.x = e.clientX; p.y = e.clientY;
+  const st = game.stage;
+  if (!(st === 'spot' || st === 'score')) { if (Math.hypot(p.x - p.x0, p.y - p.y0) > 10) gesture.moved = true; return; }
+  if (gesture.kind === 'two' && ptrs.size >= 2) {
+    const s = twoState();
+    cam = clampCam({ ...gesture.cam, dist: gesture.cam.dist * (gesture.d / Math.max(20, s.d)), yaw: gesture.cam.yaw - (s.ang - gesture.ang) });
+    gesture.moved = true; dirty();
+  } else if (gesture.kind === 'one') {
+    const dx = p.x - p.x0, dy = p.y - p.y0;
+    if (!gesture.moved && Math.hypot(dx, dy) < 9) return;
+    gesture.moved = true;
+    const A = view.area(inset), mpp = gesture.cam.dist / (1.15 * A.h);
+    const c = gesture.cam, cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
+    const k = 1 / Math.max(0.35, Math.sin(c.pitch));   // screen-down covers more ground when tilted
+    cam = clampCam({ ...c, tx: c.tx + (-dx * cy + dy * sy * k) * mpp, ty: c.ty + (dx * sy + dy * cy * k) * mpp });
+    dirty();
+  }
+});
+const up = (e) => {
+  const p = ptrs.get(e.pointerId);
+  ptrs.delete(e.pointerId);
+  if (!p || !gesture) return;
+  if (gesture.kind === 'one' && !gesture.moved && ptrs.size === 0) tapAt(p.x, p.y);
+  if (ptrs.size === 0) gesture = null;
+};
+cv.addEventListener('pointerup', up);
+cv.addEventListener('pointercancel', (e) => { ptrs.delete(e.pointerId); gesture = null; });
+cv.addEventListener('wheel', (e) => { e.preventDefault(); if (game && (game.stage === 'spot' || game.stage === 'score')) nudge((g) => { g.dist *= e.deltaY > 0 ? 1.12 : 1 / 1.12; }); }, { passive: false });
+
+function tapAt(x, y) {
+  if (paused || !game) return;
+  const r = cv.getBoundingClientRect();
+  const px = x - r.left, py = y - r.top;
+  if (game.stage === 'spot') spotTap(px, py);
+  else if (game.stage === 'score' && game.changed) {
+    const b = view.pick(px, py);
+    sel = b; scorePanel(); dirty();
+    if (b >= 0) ann(`${W().building} ${b} selected, score ${game.scores()[b].score}`);
+  } else if (game.stage === 'route' && !flow) routeTap(px, py);
+}
+
+// ---------------------------------------------------------------- drawing
+function dirty() { needDraw = true; if (!raf) raf = requestAnimationFrame(frame); }
+function frame(now) {
+  raf = 0;
+  const dt = Math.min(0.1, (now - (lastNow || now)) / 1000); lastNow = now;
+  let anim = false;
+  if (game && running && !paused) {
+    if (game.stage === 'spot') {
+      const before = Math.floor(clockMs / 1000);
+      clockMs += dt * 1000;
+      if (Math.floor(clockMs / 1000) !== before) spotHud();
+      if (clockMs >= SPOT_SECONDS * 1000) endSpot();
+      anim = true;
+    } else clockMs += dt * 1000;
+    if (flow) { flowTick(dt); anim = anim || !flow.done; }
+  }
+  if (goal) {
+    const k = 1 - Math.pow(0.001, dt);
+    let dyaw = goal.yaw - cam.yaw;
+    cam = { tx: cam.tx + (goal.tx - cam.tx) * k, ty: cam.ty + (goal.ty - cam.ty) * k, yaw: cam.yaw + dyaw * k,
+      pitch: cam.pitch + (goal.pitch - cam.pitch) * k, dist: cam.dist + (goal.dist - cam.dist) * k };
+    if (Math.abs(goal.dist - cam.dist) < 0.5 && Math.abs(dyaw) < 0.002 && Math.abs(goal.tx - cam.tx) < 0.2 && Math.abs(goal.pitch - cam.pitch) < 0.002) { cam = goal; goal = null; }
+    anim = true;
+  }
+  pulses = pulses.filter((p) => now - p.at < 900);
+  if (pulses.length) anim = true;
+  if (game && skin.world.glow && game.stage === 'spot' && !reduced.matches) anim = true;
+  if (game && (needDraw || anim)) draw(now);
+  needDraw = false;
+  if (anim) raf = requestAnimationFrame(frame);
+}
+function draw(now) {
+  const st = game.stage;
+  const S = {
+    d: game.d, skin, cam, inset, now,
+    outcome: game.outcome, showCollapse: st !== 'spot' && st !== 'score',
+    change: game.change, changeOn: game.changed,
+    tint: st === 'score' && game.changed ? tints() : null,
+    heat: st === 'score' ? aggregate(game.d, game.scores()) : null,
+    overlay
+  };
+  view.draw(S);
+}
+function label(ctx, txt, x, y, col = skin.world.label, size = 12.5, weight = 700) {
+  ctx.font = `${weight} ${size}px ${skin.font}`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(255,255,255,.92)'; ctx.strokeText(txt, x, y);
+  ctx.fillStyle = col; ctx.fillText(txt, x, y);
+}
+/** @param {View} v @param {CanvasRenderingContext2D} ctx */
+function overlay(v, ctx, S) {
+  const d = game.d, st = game.stage, now = S.now;
+  if (st === 'spot' || st === 'score') {
+    for (const f of d.features) {
+      if (f.change && !game.changed) continue;
+      const [x, y, z] = v.P(f.x, f.y, f.z);
+      if (z <= 0) continue;
+      const col = CLS_COLOR[f.cls];
+      if (game.found.has(f.id)) {
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.stroke();
+        ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.stroke();
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x + 8, y - 8, 5, 0, 7); ctx.fill();
+      } else if (st === 'score') {
+        ctx.setLineDash([4, 3]); ctx.strokeStyle = col; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, 10, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      } else if (skin.world.glow) {
+        const k = reduced.matches ? 0.5 : 0.5 + 0.5 * Math.sin(now / 380 + f.id);
+        const r = 9 + 5 * k;
+        const g = ctx.createRadialGradient(x, y, 1, x, y, r);
+        g.addColorStop(0, 'rgba(255,248,200,.95)'); g.addColorStop(0.45, 'rgba(255,214,102,.55)'); g.addColorStop(1, 'rgba(255,214,102,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+      }
+    }
+    for (const p of pulses) {
+      const k = (now - p.at) / 900;
+      const r = view.cv.getBoundingClientRect();
+      const x = p.px, y = p.py;
+      ctx.globalAlpha = 1 - k;
+      if (p.r === 'hit') { ctx.strokeStyle = skin.ui['--good']; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 12 + 22 * k, 0, 7); ctx.stroke(); }
+      else if (p.r !== 'repeat') {
+        ctx.strokeStyle = skin.ui['--bad']; ctx.lineWidth = 3; const s = 8;
+        ctx.beginPath(); ctx.moveTo(x - s, y - s); ctx.lineTo(x + s, y + s); ctx.moveTo(x + s, y - s); ctx.lineTo(x - s, y + s); ctx.stroke();
+      }
+      ctx.globalAlpha = 1; void r;
+    }
+  }
+  if (st === 'score' && game.changed) {
+    const sc = game.scores();
+    for (const b of d.buildings) {
+      const flag = sc[b.id].score >= FLAG_AT, br = game.braced.has(b.id);
+      if (!flag && !br && b.id !== sel) continue;
+      const [x, y, z] = v.P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h + 7);
+      if (z <= 0) continue;
+      if (br) pin(ctx, x, y, skin.world.braced, '⛨');
+      else if (flag) pin(ctx, x, y, skin.ui['--bad'], '!');
+    }
+    if (sel >= 0) {
+      ctx.strokeStyle = skin.ui['--accent']; ctx.lineWidth = 2.5;
+      for (const f of v.faces) if (f.bid === sel) {
+        ctx.beginPath(); ctx.moveTo(f.p[0][0], f.p[0][1]); for (const q of f.p) ctx.lineTo(q[0], q[1]); ctx.closePath(); ctx.stroke();
+      }
+    }
+  }
+  if (st === 'route' || st === 'triage' || st === 'done') {
+    const tri = st !== 'route' && !flow;
+    // open spaces
+    for (const s of d.spaces) {
+      if (tri) continue;
+      const [x, y] = v.P((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2, 0);
+      const fill = flow ? flow.fill[s.id] : 0;
+      label(ctx, `${W().space[s.kind]} · ${flow ? fill + '/' : ''}${s.cap}`, x, y, skin.ui['--good'], 12.5);
+    }
+    // routes
+    if (!tri) game.routes.forEach((rt, h) => { if (rt) polyline(ctx, v, rt.nodes, HOOD_COL[h], 6, 0.85); });
+    if (st === 'route' && !game.routes[draftHood] && draft.length > 1) polyline(ctx, v, draft, HOOD_COL[draftHood], 6, 0.55, [8, 6]);
+    // candidate corners
+    if (st === 'route' && !flow && !game.routes[draftHood]) {
+      const end = draft[draft.length - 1];
+      for (const n of d.nodes) {
+        const [x, y] = v.P(n.x, n.y, 0);
+        const next = stepEdge(d, game.outcome.blocked, end, n.id) >= 0 && !draft.includes(n.id);
+        ctx.fillStyle = next ? skin.ui['--accent'] : 'rgba(255,255,255,.9)';
+        ctx.strokeStyle = next ? '#fff' : skin.world.node; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, next ? 10 : 5, 0, 7); ctx.fill(); ctx.stroke();
+      }
+    }
+    // neighbourhood meeting points
+    for (const h of tri ? [] : d.hoods) {
+      const n = d.nodes[h.node], [x, y] = v.P(n.x, n.y, 0);
+      ctx.fillStyle = HOOD_COL[h.id]; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(x, y, 14, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = `800 13px ${skin.font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(game.routes[h.id] ? '✓' : String(h.id + 1), x, y + 0.5);
+      label(ctx, flow ? `${flow.evac[h.id]}/${h.pop}` : W().hoods[h.id], x, y + 25, HOOD_COL[h.id], 12);
+    }
+    // packets of people
+    if (flow) {
+      for (const p of flow.packs) {
+        const [wx, wy] = flow.pos(p), [x, y] = v.P(wx, wy, 1);
+        ctx.fillStyle = HOOD_COL[flow.routes[p.r].hood]; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 7); ctx.fill(); ctx.stroke();
+      }
+    }
+    // hospitals and depot at the district edge (triage)
+    if (tri) {
+      const marks = [[d.hospitals[0].node, W().origin, '+'], [d.hospitals[1].node, W().dest[0], '1'], [d.hospitals[2].node, W().dest[1], '2'], [d.depot.node, 'Depot', '▣']];
+      const cx = (d.extent.x0 + d.extent.x1) / 2, cy = (d.extent.y0 + d.extent.y1) / 2;
+      for (const [nid, txt, ch] of marks) {
+        const n = d.nodes[nid], [x, y] = v.P(n.x, n.y, 0);
+        pin(ctx, x, y, skin.ui['--accent'], ch);
+        // label inward, away from the canvas edge
+        const [lx, ly] = v.P(n.x + Math.sign(cx - n.x) * 30 * (n.x !== cx ? 1 : 0), n.y + Math.sign(cy - n.y) * 14, 0);
+        ctx.save(); ctx.textAlign = 'center'; label(ctx, txt, lx, ly, skin.ui['--ink'], 11.5); ctx.restore();
+      }
+    }
+  }
+}
+function pin(ctx, x, y, col, ch) {
+  ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(x, y, 10, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.font = `800 12px ${skin.font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(ch, x, y + 0.5);
+}
+function polyline(ctx, v, nodes, col, w, a, dash) {
+  ctx.globalAlpha = a; ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (dash) ctx.setLineDash(dash);
+  ctx.beginPath();
+  nodes.forEach((id, i) => { const n = game.d.nodes[id], [x, y] = v.P(n.x, n.y, 0.5); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+}
+
+// ---------------------------------------------------------------- boot
+document.title = TITLE;
+$('title').textContent = TITLE;
+applySkin();
+setTimeout(() => newGame(rndSeed()), 0);   // drawn behind the intro; the clock starts on Start
+
+// test hooks (read-only views of state; tests drive the game through taps)
+window.__brace = {
+  game: () => game, cam: () => ({ ...cam }), paused: () => paused, skin: () => skin.id,
+  /** client px of a feature / node, for synthetic taps */
+  featureXY: (fid) => { const f = game.d.features[fid]; const [x, y] = view.P(f.x, f.y, f.z); const r = cv.getBoundingClientRect(); return [x + r.left, y + r.top]; },
+  nodeXY: (id) => { const n = game.d.nodes[id]; const [x, y] = view.P(n.x, n.y, 0); const r = cv.getBoundingClientRect(); return [x + r.left, y + r.top]; },
+  buildingXY: (bid) => { const b = game.d.buildings[bid]; const [x, y] = view.P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h); const r = cv.getBoundingClientRect(); return [x + r.left, y + r.top]; },
+  /** the exact triage optimum for the current scenario (tests check the UI can reach it) */
+  solve: () => solve(game.sc),
+  name: NAME
+};
+
+if ('serviceWorker' in navigator) {
+  addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
