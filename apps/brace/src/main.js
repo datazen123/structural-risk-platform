@@ -1,6 +1,6 @@
 // Bootstrap, input and UI. The game itself is game.js (pure); this file turns
 // touches into quantised events, feeds them to game.apply(), and draws.
-import { Game, SPOT_SECONDS, BRACES } from './game.js';
+import { Game, BRACES } from './game.js';
 import { View, fitCam, heatColor } from './view.js';
 import { quantCam, quantTap, LIMITS } from './cam.js';
 import { EV, cocoExport, toB64 } from './tele.js';
@@ -8,7 +8,9 @@ import { SKINS, skinById, CLS_COLOR, icon } from './skins.js';
 import { WEIGHTS, base, aggregate, screening, FLAG_AT } from './risk.js';
 import { Flow, stepEdge } from './evac.js';
 import { DEADLINE, POINTS, solve } from './triage.js';
-import { NAME, TITLE } from './config.js';
+import { NAME, TITLE, VERSION } from './config.js';
+import { nextRoundConfig, updateSkill, planRound, frameCam, roundBytes, roundSeed, tutorialSeed,
+  loadSkill, saveSkill, newSkill, listOf, INTRO_ORDER } from './adapt.js';
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 const store = {
@@ -37,6 +39,12 @@ let skin = skinById(store.get('brace.skin') || 'city');
 let hazard = store.get('brace.hazard') === 'flood' ? 'flood' : 'quake';
 /** @type {Game} */ let game;
 let cam = { tx: 150, ty: 150, yaw: 0.5, pitch: 0.95, dist: 300 }, goal = null;
+// adaptive Spot rounds (adapt.js): the skill estimate persists across sessions
+let skill = loadSkill(store.get('brace.skill'));
+/** client-side round clock: started, last progress, wrong taps since a hint, auto-hints used */
+let rs = null;
+/** the hint flash on screen: { fid, until } (until 0: waiting for the camera to settle) */
+let flash = null;
 let tool = 2, sel = -1, draftHood = 0, draft = [], selTok = -1;
 let clockMs = 0, lastNow = 0, paused = false, running = false;
 let pulses = [], flow = null, flowAcc = 0, needDraw = true, raf = 0;
@@ -46,6 +54,7 @@ const ann = (msg) => { const el = $('live'); el.textContent = ''; setTimeout(() 
 let toastT = 0;
 function toast(msg, kind = '') {
   const el = $('toast'); el.textContent = msg; el.className = kind; clearTimeout(toastT);
+  $('coach').hidden = true;
   toastT = setTimeout(() => { el.className = 'off'; }, 1800);
   ann(msg);
 }
@@ -64,15 +73,103 @@ function applySkin() {
 
 // ---------------------------------------------------------------- game flow
 function newGame(seed) {
+  // a first-time player needs a district whose tutorial frame is close and clear
+  if (!skill.intro) seed = tutorialSeed(seed);
   game = new Game(seed, { hazard, skin: SKINS.indexOf(skin) });
-  clockMs = 0; sel = -1; draft = []; draftHood = 0; selTok = -1; flow = null; pulses = [];
+  clockMs = 0; sel = -1; draft = []; draftHood = 0; selTok = -1; flow = null; pulses = []; rs = null; flash = null;
   const A = view.area(insetFor('spot'));
   cam = fitCam(game.d, A.aspect, 0.92, 0.55, 0.0);
   cam.dist *= 0.5;
   goal = null;
   running = !$('intro').hidden ? false : true; paused = false;
+  buildTools();
   renderStage();
-  ann(`${W().stage[0]}: find risky features. ${game.d.features.length} to find.`);
+  if (running) startRound();
+}
+
+// ---------------------------------------------------------------- adaptive rounds
+const roundCfg = () => (game && game.round ? game.round.cfg : null);
+function startRound() {
+  if (!game || game.stage !== 'spot' || game.inRound) return;
+  const cfg = nextRoundConfig(skill, roundSeed(game.seed, game.rounds.length));
+  const R = game.apply([EV.ROUND, tds(), ...roundBytes(cfg, skill)]);
+  if (!R) { surveyed(); return; }
+  const cats = listOf(cfg.cats), news = listOf(cfg.news);
+  tool = news.length ? news[0] : cats[0];
+  rs = { at: clockMs, last: clockMs, wrong: 0, auto: 0 };
+  pulses = [];
+  buildTools(); renderStage();
+  // soft storeys are a ground-floor cue: look from lower so the open floor reads
+  const low = R.targets.some((x) => game.d.features[x].cls === 2);
+  const c = clampCam(frameCam(R.focus, view.area(insetFor('spot')).aspect, low ? 0.74 : 0.95));
+  if (R.i === 0 || reduced.matches) { cam = c; goal = null; } else goal = c;
+  const lead = news.length ? `New: ${W().feature[news[0]]}. ${W().coach[news[0]]}.` : `Round ${R.i + 1}. Find ${R.targets.length}: ${cats.map((k) => W().feature[k].toLowerCase()).join(', ')}.`;
+  coach(lead, !!news.length);
+  for (const k of news) { const fid = R.targets.find((x) => game.d.features[x].cls === k); if (fid != null) giveHint(fid, 0); }
+  spotHud(); dirty();
+}
+/** Coach line: a pill under the top bar, announced to screen readers. */
+let coachT = 0;
+function coach(msg, isNew) {
+  const el = $('coach');
+  el.innerHTML = `${isNew ? '<span class="new">New</span>' : ''}<span>${msg.replace(/^New: /, '')}</span>`;
+  el.hidden = false; clearTimeout(coachT);
+  coachT = setTimeout(() => { el.hidden = true; }, 4200);
+  ann(msg);
+}
+function giveHint(fid, why) {
+  if (!game.apply([EV.HINT, tds(), fid, why])) return;
+  flash = { fid, until: 0 };          // the 1.2 s starts once the camera has settled
+  if (why) { rs.auto++; toast(`Hint: one ${W().feature[game.d.features[fid].cls].toLowerCase()} is flashing`); }
+  dirty();
+}
+function autoHint(why) {
+  const R = game.round, cfg = R.cfg;
+  if (!rs || rs.auto >= cfg.hints) return;
+  const open = R.targets.filter((x) => !game.found.has(x));
+  const fid = open.find((x) => !R.hints.some((h) => h.fid === x)) ?? open[0];
+  if (fid == null) return;
+  if (!listOf(cfg.cats).includes(tool) || game.d.features[fid].cls !== tool) { tool = game.d.features[fid].cls; buildTools(); }
+  giveHint(fid, why);
+  rs.last = clockMs; rs.wrong = 0;
+}
+function endRound(why) {
+  if (!game.inRound) return;
+  game.apply([EV.END_ROUND, tds(), why]);
+  roundOver();
+}
+const pips = (L) => `<span class="pips" role="img" aria-label="Level ${L} of 5">${[1, 2, 3, 4, 5].map((k) => `<i class="${k <= L ? 'on' : ''}"></i>`).join('')}</span>`;
+function roundOver() {
+  const rep = game.roundReport(), before = skill;
+  skill = updateSkill(skill, rep);
+  store.set('brace.skill', saveSkill(skill));
+  rs = null; flash = null; $('coach').hidden = true;
+  spotHud(); buildTools(); dirty();
+  $('lvl').innerHTML = pips(skill.level);
+  const n = rep.targets.length, found = rep.targets.filter((x) => x.at >= 0).length, done = rep.why === 'complete';
+  const secs = (rep.dur / 10).toFixed(1), L = skill.level;
+  const nextCfg = nextRoundConfig(skill, roundSeed(game.seed, game.rounds.length));
+  const canNext = !!planRound(game.d, nextCfg, game.found, roundSeed(game.seed, game.rounds.length));
+  const newNext = canNext ? listOf(nextCfg.news) : [];
+  const stars = done && !rep.autoHints && !rep.wrong.length ? 3 : done ? 2 : found ? 1 : 0;
+  const lvl = L > before.level ? `<div class="lvlup">Level up! ${pips(L)} <b>Level ${L}</b></div>`
+    : `<div class="lvl">${pips(L)} Level ${L} of 5</div>`;
+  const next = newNext.length ? `<p>Next round adds <b>${newNext.map((k) => W().feature[k].toLowerCase()).join(' and ')}</b>.</p>`
+    : !canNext ? `<p>You have checked everything this district has at your level. Time to score the block.</p>`
+    : found < n ? `<p>Missed ones show as dashed rings. Next round gives you more help.</p>` : '';
+  const toBlock = canNext && (game.rounds.length >= 3 || skill.intro === 31) ? '<button class="btn alt wide" id="toblock" type="button">Continue to the block</button>' : '';
+  showResult(`${done ? '<div class="burst" aria-hidden="true">✓</div>' : ''}<div class="kicker">Round ${rep.i + 1} ${done ? 'complete' : rep.why === 'timeout' ? '· time is up' : 'over'}</div>
+    <h2>${done ? (rep.i === 0 ? 'You spotted them all!' : `All ${n} found`) : `${found} of ${n} found`}</h2>
+    <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
+    <p class="secs">Time ${secs} s${rep.autoHints ? ` · ${rep.autoHints} hint${rep.autoHints > 1 ? 's' : ''}` : ''}${rep.wrong.length ? ` · ${rep.wrong.length} miss-tap${rep.wrong.length > 1 ? 's' : ''}` : ''}</p>
+    ${lvl}${next}${toBlock}`, canNext ? 'Next round' : 'Continue to the block', () => { if (canNext) startRound(); else endSpot(); });
+  if (L !== before.level) setTimeout(() => ann(L > before.level ? `Level up: level ${L} of 5` : `Level ${L} of 5`), 900);
+  const tb = document.getElementById('toblock');
+  if (tb) tb.onclick = () => { $('result').hidden = true; resultNext = null; endSpot(); };
+}
+function surveyed() {
+  showResult(`<div class="kicker">${W().stage[0]}</div><h2>District surveyed</h2><p>Nothing left to find here at your level. Score the block with what you spotted.</p>`,
+    'Continue to the block', () => endSpot());
 }
 function insetFor(stage) {
   const top = 64;
@@ -100,6 +197,7 @@ function renderStage() {
   const idx = { spot: 0, score: 1, route: 2, triage: 3, done: 3 }[st];
   $('stagenum').textContent = String(idx + 1);
   $('stagename').textContent = W().stage[idx];
+  $('lvl').innerHTML = st === 'spot' ? pips(skill.level) : '';
   $('tools').hidden = st !== 'spot';
   $('camctl').hidden = !(st === 'spot' || st === 'score');
   $('panel').hidden = st === 'spot';
@@ -116,7 +214,18 @@ function renderStage() {
 function buildTools() {
   const row = $('toolrow');
   row.innerHTML = '';
+  // only the types this round has unlocked; the rest wait behind a lock
+  const cfg = roundCfg();
+  const open = cfg ? listOf(cfg.cats) : INTRO_ORDER.filter((k) => skill.intro & (1 << k));
+  const shown = open.length ? open : [INTRO_ORDER[0]];
+  if (!shown.includes(tool)) tool = shown[0];
+  row.style.gridTemplateColumns = `repeat(${shown.length},1fr)`;
+  row.classList.toggle('one', shown.length === 1);
+  const locked = 5 - INTRO_ORDER.filter((k) => skill.intro & (1 << k) || (cfg && cfg.news & (1 << k))).length;
+  $('locks').hidden = !locked;
+  $('locks').innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> ${locked} more risk type${locked === 1 ? '' : 's'} unlock as you play`;
   W().feature.forEach((name, k) => {
+    if (!shown.includes(k)) return;
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'tool'; b.id = 'tool' + k;
     b.style.setProperty('--c', CLS_COLOR[k]);
@@ -125,16 +234,21 @@ function buildTools() {
     b.addEventListener('click', () => { tool = k; buildTools(); });
     row.appendChild(b);
   });
-  $('hint').innerHTML = `<span style="color:${CLS_COLOR[tool]}">●</span><span><b>${W().feature[tool]}:</b> ${W().featureHint[tool]}. Tap it on the map.</span>`;
+  $('hint').innerHTML = `<span style="color:${CLS_COLOR[tool]}">●</span><span><b>${W().feature[tool]}:</b> ${W().coach[tool]}. Tap one on the map.</span>`;
 }
 function spotHud() {
-  const s = game.spotStats();
-  $('status').textContent = `${s.found} of ${s.total} found · ${s.taps} taps`;
-  const left = Math.max(0, SPOT_SECONDS - Math.floor(clockMs / 1000));
+  const R = game.round;
+  if (!R) { $('status').textContent = 'Get ready'; $('clock').textContent = ''; return; }
+  const rsx = game.roundStats();
+  $('status').textContent = `Round ${R.i + 1} · ${rsx.found} of ${rsx.total} found`;
+  $('finish').textContent = game.inRound ? 'End round' : 'Finish';
+  if (!game.inRound || !rs) { $('clock').textContent = ''; return; }
+  const left = Math.max(0, R.cfg.timer - Math.floor((clockMs - rs.at) / 1000));
   $('clock').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   $('clock').className = left <= 10 ? 'low' : '';
 }
 function spotTap(px, py) {
+  if (!game.inRound) return;
   const A = view.area(inset);
   const [u, v] = view.norm(px, py, inset);
   if (u < 0 || u > 1 || v < 0 || v > 1) return;
@@ -143,25 +257,38 @@ function spotTap(px, py) {
   if (!r) return;
   const nm = W().feature[tool];
   pulses.push({ px, py, at: performance.now(), r: r.result, fid: r.fid });
-  if (r.result === 'hit') toast(`${nm}: found! +10`, 'good');
-  else if (r.result === 'repeat') toast(`Already labelled`);
-  else if (r.result === 'wrong') toast(`Something is there, but not a ${nm.toLowerCase()}`, 'bad');
-  else toast(r.bid >= 0 ? `No ${nm.toLowerCase()} on that ${W().building}` : 'Nothing there', 'bad');
-  const s = game.spotStats();
+  if (r.result === 'hit') {
+    const st = game.roundStats(), more = st.total - st.found;
+    toast(more > 0 ? `${nm}: found! ${more} to go` : `${nm}: found!`, 'good');
+    rs.last = clockMs; rs.wrong = 0;
+    if (flash && flash.fid === r.fid) flash = null;
+  } else if (r.result === 'repeat') toast(`Already labelled`);
+  else {
+    toast(r.result === 'wrong' ? `Something is there, but not a ${nm.toLowerCase()}` : r.bid >= 0 ? `No ${nm.toLowerCase()} on that ${W().building}` : 'Nothing there', 'bad');
+    if (++rs.wrong >= game.round.cfg.wrong) autoHint(2);
+  }
   spotHud();
-  if (s.found === s.total) endSpot();
+  if (r.done) setTimeout(roundOver, reduced.matches ? 0 : 450);   // let the hit ring land first
   dirty();
 }
 function endSpot() {
   if (game.stage !== 'spot') return;
+  const open = game.inRound;
   game.apply([EV.END_SPOT, tds()]);
+  if (open) { skill = updateSkill(skill, game.roundReport()); store.set('brace.skill', saveSkill(skill)); }
+  rs = null; flash = null; $('coach').hidden = true;
   const s = game.spotStats();
-  const stars = s.recall >= 80 && s.precision >= 80 ? 3 : s.recall >= 50 ? 2 : 1;
-  showResult(`<div class="kicker">${W().stage[0]} complete</div><h2>You found ${s.found} of ${s.total}</h2>
-    <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
-    <dl class="stat"><div><dt>Found (recall)</dt><dd>${s.recall}%</dd></div><div><dt>Accurate (precision)</dt><dd>${s.precision}%</dd></div></dl>
-    <p>Missed features now show as dashed rings. Every tap was saved as a label on this device.</p>`,
-    'Next: score the blocks', () => { renderStage(); });
+  showResult(`<div class="kicker">${W().stage[0]} complete</div><h2>You spotted ${s.found} of ${s.total} in this district</h2>
+    <dl class="stat"><div><dt>Rounds</dt><dd>${game.rounds.length}</dd></div><div><dt>Accurate (precision)</dt><dd>${s.precision}%</dd></div></dl>
+    <p>Features you have not found yet show as dashed rings. Every tap was saved as a label on this device.</p>`,
+    'Next: score the blocks', () => {
+      renderStage();
+      // back out from the round's close-up to the whole district for scoring
+      const f = fitCam(game.d, view.area(inset).aspect, 0.92, cam.yaw, 0);
+      goal = clampCam({ ...f, dist: f.dist * 0.8 });
+      if (reduced.matches) { cam = goal; goal = null; }
+      dirty();
+    });
 }
 
 // ---------------------------------------------------------------- SCORE
@@ -526,16 +653,20 @@ function segs() {
   s.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { skin = skinById(b.getAttribute('data-skin')); store.set('brace.skin', skin.id); applySkin(); }));
   h.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { hazard = b.getAttribute('data-haz') === 'flood' ? 'flood' : 'quake'; store.set('brace.hazard', hazard); segs(); toast('Applies to the next district'); }));
   $('labelinfo').textContent = game ? `${game.labels.length} labels in this district, on this device only.` : 'No labels yet.';
+  $('skillinfo').innerHTML = `${pips(skill.level)} Level ${skill.level} of 5 · ${INTRO_ORDER.filter((k) => skill.intro & (1 << k)).length} of 5 risk types learned`;
+  $('skipblock').hidden = !game || game.stage !== 'spot';
 }
 $('mbtn').onclick = () => { segs(); $('settings').hidden = false; setPaused(true, true); };
 $('export').onclick = () => { $('settings').hidden = true; exportLabels(); };
 $('aboutbtn').onclick = () => { $('about').hidden = false; };
 $('aboutbtn2').onclick = () => { $('settings').hidden = true; $('about').hidden = false; };
 $('newgame').onclick = () => { $('settings').hidden = true; $('intro').hidden = true; newGame(rndSeed()); };
-$('begin').onclick = () => { $('intro').hidden = true; running = true; lastNow = 0; dirty(); };
+$('begin').onclick = () => { $('intro').hidden = true; running = true; lastNow = 0; startRound(); dirty(); };
+$('resetskill').onclick = () => { skill = newSkill(); store.set('brace.skill', saveSkill(skill)); $('settings').hidden = true; setPaused(false); toast('Training reset. It starts again in the next district.'); };
+$('skipblock').onclick = () => { $('settings').hidden = true; setPaused(false); if (game && game.stage === 'spot') endSpot(); };
 $('resume').onclick = () => setPaused(false);
 $('pbtn').onclick = () => setPaused(!paused);
-$('finish').onclick = () => { if (game && game.stage === 'spot') endSpot(); };
+$('finish').onclick = () => { if (!game || game.stage !== 'spot') return; if (game.inRound) endRound(2); else endSpot(); };
 function setPaused(v, quiet) {
   if (!running) return;
   paused = v;
@@ -638,11 +769,12 @@ function frame(now) {
   const dt = Math.min(0.1, (now - (lastNow || now)) / 1000); lastNow = now;
   let anim = false;
   if (game && running && !paused) {
-    if (game.stage === 'spot') {
-      const before = Math.floor(clockMs / 1000);
+    if (game.stage === 'spot' && game.inRound && rs) {
+      const before = Math.floor(clockMs / 1000), cfg = game.round.cfg;
       clockMs += dt * 1000;
       if (Math.floor(clockMs / 1000) !== before) spotHud();
-      if (clockMs >= SPOT_SECONDS * 1000) endSpot();
+      if (clockMs - rs.at >= cfg.timer * 1000) endRound(1);
+      else if (!flash && rs.auto < cfg.hints && clockMs - rs.last >= cfg.idle * 1000) autoHint(1);
       anim = true;
     } else clockMs += dt * 1000;
     if (flow) { flowTick(dt); anim = anim || !flow.done; }
@@ -656,11 +788,26 @@ function frame(now) {
     anim = true;
   }
   pulses = pulses.filter((p) => now - p.at < 900);
+  if (flash && !flash.until && !goal) flash.until = now + 1200;
+  if (flash && flash.until && now > flash.until) flash = null;
+  placeFlash();
+  if (flash) anim = true;
   if (pulses.length) anim = true;
   if (game && skin.world.glow && game.stage === 'spot' && !reduced.matches) anim = true;
   if (game && (needDraw || anim)) draw(now);
   needDraw = false;
   if (anim) raf = requestAnimationFrame(frame);
+}
+/** The hint flash is a DOM ring over the feature (CSS pulse; a static outline
+ *  under prefers-reduced-motion), so it is testable and sits above the canvas. */
+function placeFlash() {
+  const el = $('flash');
+  if (!flash || !flash.until || !game || game.stage !== 'spot') { if (!el.hidden) el.hidden = true; return; }
+  const f = game.d.features[flash.fid], [x, y, z] = view.P ? view.P(f.x, f.y, f.z) : [0, 0, 0];
+  if (z <= 0) { el.hidden = true; return; }
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  el.style.setProperty('--c', CLS_COLOR[f.cls]);
+  if (el.hidden) el.hidden = false;
 }
 function draw(now) {
   const st = game.stage;
@@ -693,10 +840,12 @@ function overlay(v, ctx, S) {
         ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.stroke();
         ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.stroke();
         ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x + 8, y - 8, 5, 0, 7); ctx.fill();
-      } else if (st === 'score') {
-        ctx.setLineDash([4, 3]); ctx.strokeStyle = col; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(x, y, 10, 0, 7); ctx.stroke(); ctx.setLineDash([]);
-      } else if (skin.world.glow) {
+      } else if (st === 'score' || (st === 'spot' && game.round && game.round.targets.includes(f.id) &&
+          (!game.inRound || game.round.hints.some((h) => h.fid === f.id && h.why > 0)))) {
+        // missed targets after a round, and auto-hinted ones until found
+        ctx.setLineDash([4, 3]); ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      } else if (skin.world.glow && (!roundCfg() || roundCfg().cats & (1 << f.cls))) {
         const k = reduced.matches ? 0.5 : 0.5 + 0.5 * Math.sin(now / 380 + f.id);
         const r = 9 + 5 * k;
         const g = ctx.createRadialGradient(x, y, 1, x, y, r);
@@ -805,12 +954,14 @@ function polyline(ctx, v, nodes, col, w, a, dash) {
 // ---------------------------------------------------------------- boot
 document.title = TITLE;
 $('title').textContent = TITLE;
+$('version').textContent = `Version ${VERSION}`;
 applySkin();
 setTimeout(() => newGame(rndSeed()), 0);   // drawn behind the intro; the clock starts on Start
 
 // test hooks (read-only views of state; tests drive the game through taps)
 window.__brace = {
   game: () => game, cam: () => ({ ...cam }), paused: () => paused, skin: () => skin.id,
+  clock: () => clockMs, skill: () => ({ ...skill }), flash: () => (flash ? { ...flash } : null), settled: () => !goal,
   /** client px of a feature / node, for synthetic taps */
   featureXY: (fid) => { const f = game.d.features[fid]; const [x, y] = view.P(f.x, f.y, f.z); const r = cv.getBoundingClientRect(); return [x + r.left, y + r.top]; },
   nodeXY: (id) => { const n = game.d.nodes[id]; const [x, y] = view.P(n.x, n.y, 0); const r = cv.getBoundingClientRect(); return [x + r.left, y + r.top]; },
