@@ -1,0 +1,44 @@
+# Brace UX principles
+
+Standing rules for every Brace client (MVP `apps/brace`, HD `apps/brace-hd`).
+Each rule has a measurable limit and, where possible, an automated check.
+
+## 1. Show, don't tell (P031)
+
+> "you do not explain with only words like this pop up only has a big
+> paragraph; you need to show" (owner, P031, 2026-12-16)
+
+An outcome or an explanation is drawn where it happens: on the map, on the
+building, or as a diagram. Words only label what is drawn.
+
+| Limit | Check |
+|---|---|
+| No overlay text block over **25 words**. A text block is a leaf block element (`p`, `li`, a card line, a table cell) inside the panel, result sheets, the reveal deck, coach line or toast. | `wordCheck()` in `apps/brace/test/browser.test.mjs`, run on every stage's overlays. |
+| Reveal cards: at most **8 words** of free text per card, besides labels (building id, feature names, numbers). | Same test, on `.rcard .say`. |
+| Every outcome is visible on the map: each failed building has an on-map marker, each braced building that held has one, each closed street has a red ×. | `__brace.markers()` (rendered-state manifest) is compared with the sim's outcome in the browser test. |
+| Nothing covers the map when the outcome is revealed. The deck uses at most 40% of the screen height. | Browser test: the deck's top edge is below 55% of the viewport; every failed marker is above it. |
+| Don't print a zero ("0 streets are closed"). If there is nothing to show, show nothing. | Reviewed in screenshots; the reveal header omits zero counts. |
+
+**Whitelist.** Honesty text may run longer because its wording is load-bearing
+(it says what the game is not): the About sheet (`#about`) and `.honest`
+blocks. Nothing else.
+
+**How to apply it.** Prefer, in order: a mark on the map; an icon with a state
+(✓ spotted, ? missed); a bar or diagram; a short label; a sentence of at most
+25 words. Use the same icon for the same thing everywhere (the Spot buttons'
+feature icons are reused in the reveal, the scoring diagram and the selected-
+building card).
+
+## 2. Every target is at least 44 × 44 px
+
+Checked by `minTarget()` in the browser tests at 390×844 and 360×800.
+
+## 3. Motion respects `prefers-reduced-motion`
+
+Shakes and pulses become static rings and instant cuts. Checked by the
+reduced-motion browser tests.
+
+## 4. Outcomes are announced briefly
+
+`aria-live` gets one short line per outcome (for example "2 failed, 3 braced
+held"), not the paragraph a sighted player no longer reads either.
