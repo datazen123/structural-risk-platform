@@ -9,7 +9,7 @@ rights: `git push origin --tags`.
 |---|---|---|---|---|
 | brace-v0.1.0 | `b95eb6e` | 2026-12-16 | First playable MVP: Spot (5 risk types at once), Score + heat map, Route, Triage; City + Grove skins | claude.ai artifact "Brace: Before the Quake (prototype)", version 1797428022-d274 |
 | brace-v0.2.0 | `dadf253` (merge of `feature/brace-adaptive`) | 2026-12-16 | Onboarding + adaptive difficulty: 15–20 s one-type tutorial with hint flash, short rounds adding one risk type at a time, per-type skill model (levels 1–5, persisted), telemetry v1 | claude.ai artifact "Brace: Before the Quake (prototype)", version 1797433915-5871 (2026-12-16) |
-| brace-v0.3.0 | `ca5aa12` (merge of `feature/brace-quake-reveal`) | 2026-12-16 | In-world quake reveal replaces the paragraph modal: outcome marks on a true-risk heat map, overview + per-building cards that fly the camera and pulse risk features in 3D, Before/After compare; show-don't-tell pass (risk bars, weight diagram, animated route example, supply icons); 25-word overlay limit in tests; REVEAL event (log v2). 64.2 KB gz single file, 92.6 KB gz deployed first visit | pending republish |
+| brace-v0.3.0 | `ca5aa12` (merge of `feature/brace-quake-reveal`) | 2026-12-16 | In-world quake reveal replaces the paragraph modal: outcome marks on a true-risk heat map, overview + per-building cards that fly the camera and pulse risk features in 3D, Before/After compare; show-don't-tell pass (risk bars, weight diagram, animated route example, supply icons); 25-word overlay limit in tests; REVEAL event (log v2). 64.2 KB gz single file, 92.6 KB gz deployed first visit | claude.ai artifact "Brace: Before the Quake (prototype)", version 1797465289-f0dd (2026-12-17) |
 
 ## Playtest log
 
@@ -29,7 +29,7 @@ rights: `git push origin --tags`.
 | Build | Commit | Date | Where it was published |
 |---|---|---|---|
 | Brace HD preview | `51c5453` | 2026-12-16 | claude.ai artifact "Brace: Before the Quake — HD prototype", version 1797433339-889a (built before v0.2.0 merged; Spot is still the all-five hunt) |
-| brace-hd 0.2.0 | `4afcc52` (merge of `feature/brace-hd-reveal-adaptive`) | 2026-12-16 | pending republish (quake reveal in 3D, adaptive Spot rounds; 310.1 KB gz PWA first load, 314.5 KB gz single file) |
+| brace-hd 0.2.0 | `4afcc52` (merge of `feature/brace-hd-reveal-adaptive`) | 2026-12-16 | claude.ai artifact "Brace: Before the Quake — HD prototype", version 1797465291-3c99 (2026-12-17) (quake reveal in 3D, adaptive Spot rounds; 310.1 KB gz PWA first load, 314.5 KB gz single file) |
 
 # Related releases in this repo
 
