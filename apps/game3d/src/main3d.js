@@ -38,15 +38,16 @@ const cv = /** @type {HTMLCanvasElement} */ ($('cv'));
 const view = new View3D(cv);
 const input = new Input($('stage'));
 
-let L, sim, tap, acc = 0, prev = 0, raf = 0, running = false;
+let L, sim, tap, acc = 0, prev = 0, raf = 0, running = false, paused = false;
 let frames = 0, fpsT = 0, fps = 0;
 
-function start(seed) {
+function start(seed, quiet = false) {
   L = new Level(seed >>> 0);
   sim = new Sim(L);
   tap = new Tap(L.seed);
-  acc = 0; prev = performance.now(); running = true;
-  $('over').hidden = true;
+  acc = 0; prev = performance.now(); running = true; paused = false;
+  $('over').hidden = true; $('paused').hidden = true;
+  said = {}; if (!quiet) announce(`Run started. Find ${L.survivors.length} survivors, then return to the entry point.`);
   $('seed').textContent = '#' + L.seed.toString(16).padStart(6, '0').slice(-6);
   view.setLevel(L);
   cancelAnimationFrame(raf);
@@ -61,7 +62,7 @@ function loop(now) {
   frames++;
   if (now - fpsT > 500) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now; }
 
-  if (running) {
+  if (running && !paused) {
     acc += dt;
     let steps = 0;
     while (acc >= DT && steps < 8) {
@@ -74,6 +75,39 @@ function loop(now) {
   }
   view.draw(L, sim);
   hud();
+}
+
+// Screen-reader announcements. Only events, never per-frame numbers, so the
+// live region does not flood.
+let said = {};
+function announce(msg) { const el = $('live'); el.textContent = ''; setTimeout(() => { el.textContent = msg; }, 30); }
+function progress() {
+  if (!sim || sim.over) return;
+  if (said.found !== sim.found) {
+    if (said.found !== undefined) announce(sim.found === L.survivors.length
+      ? `Survivor found. All ${sim.found} found. Return to the entry point.`
+      : `Survivor found. ${sim.found} of ${L.survivors.length}.`);
+    said.found = sim.found;
+  }
+  if (!said.low && sim.battery < 95 * 0.25) {
+    said.low = true; announce(`Battery low: ${Math.max(0, sim.battery).toFixed(0)} seconds left.`);
+  }
+}
+
+/** Pause stops the sim outright: no ticks, so no battery drain and no
+ *  recorded input. Resume restarts the clock so the gap is not replayed. */
+function setPaused(v) {
+  if (!running || sim.over || paused === v) return;
+  paused = v;
+  acc = 0; prev = performance.now();
+  input.keys.clear(); input.touches.clear(); input.buttonHeld = false;
+  $('paused').hidden = !v;
+  const pb = $('pbtn');
+  pb.setAttribute('aria-pressed', String(v));
+  pb.setAttribute('aria-label', v ? 'Resume' : 'Pause');
+  pb.innerHTML = v ? '&#9654;' : '&#10074;&#10074;';
+  announce(v ? 'Paused.' : 'Resumed.');
+  if (v) $('resume').focus();
 }
 
 function traverseDir() {
@@ -164,11 +198,14 @@ function hud() {
   input.traverseDir = traverseDir();
   const dir = input.traverseDir;
   const open = dir > 0 ? sim.canUp : sim.canDown;
+  progress();
+  $('pbtn').hidden = !running || !!sim.over;
   const fb = $('fbtn');
   fb.hidden = !!sim.over;
   fb.className = sim.tr ? 'go' : (open ? '' : 'off');
   $('fbtnA').textContent = dir > 0 ? '▲' : '▼';
   $('fbtnL').textContent = open ? (dir > 0 ? 'UP' : 'DOWN') : 'NO GAP';
+  fb.setAttribute('aria-label', open ? `Change floor ${dir > 0 ? 'up' : 'down'}` : 'Change floor: no gap here');
   const pct = Math.max(0, sim.battery / 95);
   $('bat').style.width = (pct * 100).toFixed(1) + '%';
   $('bat').style.background = pct < 0.25 ? 'var(--warn)' : 'var(--accent)';
@@ -196,6 +233,7 @@ function finish() {
   ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('ojson').textContent = JSON.stringify(s, null, 1);
   $('over').hidden = false;
+  announce(`${$('otitle').textContent}. ${$('osub').textContent}`);
   try { localStorage.setItem('fr.last', JSON.stringify(s)); } catch (e) {}
 }
 
@@ -208,7 +246,12 @@ addEventListener('pointercancel', hold(false));
 $('again').addEventListener('click', () => start((Math.random() * 0xffffff) | 0));
 $('retry').addEventListener('click', () => start(L.seed));
 $('begin').addEventListener('click', () => { $('intro').hidden = true; start((Math.random() * 0xffffff) | 0); });
+$('pbtn').addEventListener('click', () => setPaused(!paused));
+$('resume').addEventListener('click', () => setPaused(false));
+// Leaving the tab pauses the run rather than letting the battery drain unseen.
+document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
 addEventListener('keydown', e => {
+  if ((e.key === 'p' || e.key === 'P') && running) { e.preventDefault(); setPaused(!paused); }
   if (e.key === 'r' && !running) start(L.seed);
   if (e.key === 'Enter' && !$('intro').hidden) { $('intro').hidden = true; start((Math.random() * 0xffffff) | 0); }
 });
@@ -220,9 +263,10 @@ window.__input = input;
 window.__hud = hud;
 window.__sim = () => sim;
 window.__level = () => L;
+window.__paused = () => paused;
 
 // Draw one frame behind the intro so the first thing anyone sees is the game.
-start((Math.random() * 0xffffff) | 0);
+start((Math.random() * 0xffffff) | 0, true);
 running = false;
 
 if ('serviceWorker' in navigator) {

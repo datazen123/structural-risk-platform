@@ -2,10 +2,25 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b0e13">
-<title>Rubble Run 3D — Front Rose reach client</title>
+<title>Rubble Run 3D</title>
+<meta name="description" content="A free browser game prototype: fly a small drone through a simulated collapsed building and find three survivors before the battery runs out. Runs offline; nothing is uploaded.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Rubble Run 3D">
+<meta property="og:description" content="A research game prototype: fly a drone through a simulated collapsed building and find the survivors. Runs in the browser, offline after first load.">
+<meta property="og:url" content="https://rubble-run.pages.dev/">
+<meta property="og:image" content="https://rubble-run.pages.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rubble Run 3D: the drone's-eye view inside a simulated collapsed building, with the game title and tagline.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Rubble Run 3D">
+<meta name="twitter:description" content="A research game prototype: fly a drone through a simulated collapsed building and find the survivors.">
+<meta name="twitter:image" content="https://rubble-run.pages.dev/og.png">
 <link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
 <style>
 :root{
   --void:#0b0e13; --panel:#151b23; --rule:#2b333f;
@@ -63,9 +78,11 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--void);color:var(
 
 /* ---------- overlays ---------- */
 .sheet{position:absolute;inset:0;background:rgba(11,14,19,.93);z-index:5;
-  display:flex;align-items:center;justify-content:center;padding:20px;
+  display:flex;padding:20px;
   overflow-y:auto;-webkit-overflow-scrolling:touch}
-.card{width:100%;max-width:430px;background:var(--panel);border:1px solid var(--rule);
+/* margin:auto centres the card when it fits and, unlike align-items:center,
+   never pushes its top out of reach when it is taller than the screen */
+.card{margin:auto;width:100%;max-width:430px;background:var(--panel);border:1px solid var(--rule);
   border-radius:4px;padding:20px}
 h1{font-size:21px;letter-spacing:-.01em;margin-bottom:3px;font-weight:600}
 .tag{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink3);margin-bottom:12px}
@@ -133,13 +150,24 @@ pre{background:var(--void);border:1px solid var(--rule);border-radius:3px;paddin
 #fbtn.go{background:var(--cool);color:var(--void)}
 #fbtn.off{background:transparent;border-color:var(--ink3);color:var(--ink3);opacity:.8}
 #fbtn:active{background:var(--cool);color:var(--void)}
+/* pause: a real control, reachable by touch, mouse and keyboard (P) */
+#pbtn{position:absolute;right:12px;bottom:calc(env(safe-area-inset-bottom) + 128px);
+  pointer-events:auto;width:44px;height:44px;padding:0;border-radius:3px;
+  background:rgba(11,14,19,.82);border:1px solid var(--rule);color:var(--ink);
+  font-size:15px;line-height:1}
+@media(max-width:360px){#pbtn{bottom:calc(env(safe-area-inset-bottom) + 112px)}}
+@media(hover:hover) and (pointer:fine){#pbtn{bottom:calc(env(safe-area-inset-bottom) + 34px)}}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;
+  clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.note{font-size:11.5px;color:var(--ink2)}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <div id="app">
-<div id="stage"><canvas id="cv"></canvas></div>
+<div id="stage"><canvas id="cv" role="img" aria-label="Drone's-eye 3D view of the collapsed building. Progress is announced as text."></canvas></div>
+<div id="live" class="sr" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <div id="hud">
   <div class="top">
@@ -155,7 +183,8 @@ pre{background:var(--void);border:1px solid var(--rule);border-radius:3px;paddin
   <div class="stick" id="stickL"><div class="ring"></div><div class="knob"></div><span class="cap">TURN</span></div>
   <div class="stick" id="stickR"><div class="ring"></div><div class="knob"></div><span class="cap">MOVE</span></div>
 
-  <button id="fbtn" hidden><span id="fbtnA">▲</span><span class="l" id="fbtnL">UP</span></button>
+  <button id="pbtn" type="button" aria-label="Pause" aria-pressed="false" hidden>&#10074;&#10074;</button>
+  <button id="fbtn" type="button" aria-label="Change floor" hidden><span id="fbtnA">▲</span><span class="l" id="fbtnL">UP</span></button>
 
   <div class="bot">
     <span>contacts <b id="hits">0</b> · telemetry <b id="bytes">0.0KB</b></span>
@@ -165,12 +194,15 @@ pre{background:var(--void);border:1px solid var(--rule);border-radius:3px;paddin
 
 <div class="sheet" id="intro">
   <div class="card">
-    <div class="tag">Front Rose · reach client · tier 0</div>
+    <div class="tag">Research game · prototype</div>
     <h1>Rubble Run 3D</h1>
     <p>You are flying a small drone through a collapsed five-storey building,
       looking for survivors. You see the world in 3D through the drone's own
-      light, so only what is close to you is lit — everything beyond a few
-      metres is darkness.</p>
+      light, so only what is close to you is lit — everything farther away is
+      dark.</p>
+    <p class="note"><b>The building is simulated.</b> Each layout is generated by
+      the game, not scanned from a real collapse: our research found no open
+      dataset of real post-collapse building interiors to build from.</p>
     <div class="legend">
       <span><i style="background:#7f8da3"></i>wall</span>
       <span><i style="background:#a8b6c9"></i>floor below you</span>
@@ -187,8 +219,8 @@ pre{background:var(--void);border:1px solid var(--rule);border-radius:3px;paddin
       button on a phone). One tap moves you a whole floor; there is nothing to
       hold. It only works where there is a hole, so when a survivor is on another
       floor every cell you could pass through starts <b>pulsing blue</b> — fly onto
-      one and tap. The button only appears when the move is actually available,
-      and the column on the right shows all five floors, which one you are on, and
+      one and tap. The button is always on screen; where there is no opening it
+      reads <b>NO GAP</b> and does nothing. The column on the right shows all five floors, which one you are on, and
       how many people are still waiting on each.</p>
     <p><b>Then get out.</b> Once all three are found, fly back to the dashed
       blue square you started at before the battery runs down.</p>
@@ -199,7 +231,9 @@ pre{background:var(--void);border:1px solid var(--rule);border-radius:3px;paddin
       <div><span>On a phone — left stick</span><span>turn left / right</span></div>
       <div><span>On a phone — right stick</span><span>up forward · down reverse · sideways strafe</span></div>
       <div><span>Change floor on a phone</span><span>the blue button, right of the right stick</span></div>
+      <div><span>Pause / resume</span><span><kbd>P</kbd> or the ❚❚ button</span></div>
     </div>
+    <p class="note">Your runs stay on this device. Nothing is uploaded.</p>
     <button id="begin">Start</button>
   </div>
 </div>
@@ -211,11 +245,20 @@ pre{background:var(--void);border:1px solid var(--rule);border-radius:3px;paddin
     <p id="osub"></p>
     <dl id="ostats"></dl>
     <details>
-      <summary>What this run sent</summary>
+      <summary>What this run recorded (kept on this device)</summary>
       <pre id="ojson"></pre>
     </details>
     <button id="again">New building</button>
     <button class="ghost" id="retry">Same building again</button>
+  </div>
+</div>
+
+<div class="sheet" id="paused" hidden>
+  <div class="card">
+    <div class="tag">Paused</div>
+    <h1>Paused</h1>
+    <p>The drone and its battery are stopped. Nothing moves until you resume.</p>
+    <button id="resume" type="button">Resume</button>
   </div>
 </div>
 

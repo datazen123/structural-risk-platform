@@ -20,6 +20,12 @@ const C = {
 const TILE = 26;
 const VIS = 7.4;      // reveal radius, cells
 
+// Pulses are decoration on top of shape and label, so with reduced motion they
+// hold still at mid-amplitude rather than vanish.
+const REDUCED_MOTION = typeof matchMedia === 'function'
+  ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+const wave = (t) => REDUCED_MOTION.matches ? 0 : Math.sin(t);
+
 export class View {
   /** @param {HTMLCanvasElement} cv */
   constructor(cv) {
@@ -131,7 +137,7 @@ export class View {
         // same floor: solid, pulsing, go get it
         ctx.globalAlpha = near; ctx.fillStyle = C.sv;
         ctx.beginPath(); ctx.arc(sx, sy, 6, 0, 7); ctx.fill();
-        const pulse = 9 + (Math.sin(s.t * 5.2) + 1) * 7;
+        const pulse = 9 + (wave(s.t * 5.2) + 1) * 7;
         ctx.strokeStyle = C.sv; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.arc(sx, sy, pulse, 0, 7); ctx.stroke();
       } else {
@@ -159,7 +165,7 @@ export class View {
       const nz = z + want;
       // A level has 80-260 transit cells per floor-pair, so outlining them all
       // is noise. Mark only the ones close enough to act on, as small dots.
-      const pulse = 0.45 + (Math.sin(s.t * 3.4) + 1) * 0.2;
+      const pulse = 0.45 + (wave(s.t * 3.4) + 1) * 0.2;
       ctx.fillStyle = `rgba(111,179,207,${pulse.toFixed(2)})`;
       for (let y = y0; y <= y1; y++)
         for (let x = x0; x <= x1; x++) {

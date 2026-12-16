@@ -28,6 +28,13 @@ const RAMP = {
 };
 const SKY = '#080b10';
 
+// Pulses are decoration on top of shape and label, so with reduced motion they
+// hold still at mid-amplitude rather than vanish.
+const REDUCED_MOTION = typeof matchMedia === 'function'
+  ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+const wave = (t) => REDUCED_MOTION.matches ? 0 : Math.sin(t);
+
+
 export class View3D {
   /** @param {HTMLCanvasElement} cv */
   constructor(cv) {
@@ -148,7 +155,7 @@ export class View3D {
         ctx.fillStyle = '#5fb397';
         ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 7); ctx.fill();
         ctx.strokeStyle = '#5fb397'; ctx.lineWidth = 1.6;
-        const pulse = r + 6 + (Math.sin(s.t * 5.2) + 1) * 8;
+        const pulse = r + 6 + (wave(s.t * 5.2) + 1) * 8;
         ctx.beginPath(); ctx.arc(p.x, p.y, pulse, 0, 7); ctx.stroke();
       } else {
         // another floor: hollow and labelled, never mistakable for reachable
@@ -170,7 +177,7 @@ export class View3D {
     if (t && Math.floor(t.z) !== Math.floor(s.p.z)) {
       const want = Math.floor(t.z) > Math.floor(s.p.z) ? 1 : -1;
       const z = Math.floor(s.p.z), nz = z + want;
-      const a = 0.4 + (Math.sin(s.t * 3.4) + 1) * 0.22;
+      const a = 0.4 + (wave(s.t * 3.4) + 1) * 0.22;
       ctx.fillStyle = `rgba(111,179,207,${a.toFixed(2)})`;
       const R = 7;
       for (let y = Math.floor(cy) - R; y <= Math.floor(cy) + R; y++)
