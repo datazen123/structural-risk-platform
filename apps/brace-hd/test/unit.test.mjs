@@ -98,10 +98,24 @@ test('mutation: a 6 m storey and a 3 m person are caught (scale)', () => {
   const m2 = base().m; const p = find(m2, (it) => it.rwc === 'person'); p.sz = 1.8;
   assert.ok(fires(m2, { kit, district: d }, 'scale'));
 });
+test('mutation: a school pitch 4 mm above its running track is caught (z-fighting decals)', () => {
+  const { d, m } = base();
+  const tr = find(m, (it) => it.role === 'track'), pi = find(m, (it) => it.role === 'pitch');
+  pi.z = tr.z + 0.004; pi.aabb[2] = pi.aabb[5] = pi.z;
+  assert.ok(lint(m, { kit, district: d }).errors.some((e) => /z-fight/.test(e.msg)));
+});
 test('mutation: a soft storey with its columns removed is caught (structural)', () => {
   const { d, m } = base();
   m.items = m.items.filter((it) => it.role !== 'column' || it.bid !== find(m, (x) => x.role === 'column').bid);
   assert.ok(fires(m, { kit, district: d }, 'structural'));
+});
+test('mutation: a roof tank pushed into the stair bulkhead is caught (structural)', () => {
+  const { d, m } = base();
+  const bh = find(m, (it) => it.role === 'bulkhead');
+  const p = find(m, (it) => it.role === 'plant' && it.bid === bh.bid) || find(m, (it) => it.role === 'plant');
+  const w = p.aabb[3] - p.aabb[0], h = p.aabb[4] - p.aabb[1];
+  Object.assign(p, { bid: bh.bid, x: bh.x, y: bh.y, aabb: [bh.x - w / 2, bh.y - h / 2, bh.aabb[2], bh.x + w / 2, bh.y + h / 2, bh.aabb[2] + 3] });
+  assert.ok(lint(m, { kit, district: d }).errors.some((e) => e.rule === 'structural' && /run into each other/.test(e.msg)));
 });
 test('mutation: a hidden feature, a decoy and a mis-classed tag are caught (label_truth)', () => {
   const { d, m } = base();

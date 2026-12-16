@@ -76,19 +76,19 @@ export function compose(d, o) {
     const ex = (v, lo, hi) => (v <= lo + 0.01 ? lo - 30 : v >= hi - 0.01 ? hi + 30 : v);
     const X0 = r.horiz ? ex(x0, 0, d.cols * d.P) : x0, X1 = r.horiz ? ex(x1, 0, d.cols * d.P) : x1;
     const Y0 = r.horiz ? y0 : ex(y0, 0, d.rows * d.P), Y1 = r.horiz ? y1 : ex(y1, 0, d.rows * d.P);
-    flat(X0, Y0, X1, Y1, ROAD_Z + 0.004, r.w >= 16 ? P.roadWide : P.road, 'road', { eid: r.eid });
+    flat(X0, Y0, X1, Y1, ROAD_Z + 0.01, r.w >= 16 ? P.roadWide : P.road, 'road', { eid: r.eid });
     if (skin === 'city' && r.w >= 16) {      // dashed centre line, kept clear of the junctions
       const L = r.horiz ? x1 - x0 : y1 - y0;
       for (let t = 12; t < L - 12; t += 6) {
         const c = (r.horiz ? x0 : y0) + t;
-        if (r.horiz) flat(c, r.rect[1] + r.w / 2 - 0.08, c + 3, r.rect[1] + r.w / 2 + 0.08, ROAD_Z + 0.008, P.marking, 'marking');
-        else flat(r.rect[0] + r.w / 2 - 0.08, c, r.rect[0] + r.w / 2 + 0.08, c + 3, ROAD_Z + 0.008, P.marking, 'marking');
+        if (r.horiz) flat(c, r.rect[1] + r.w / 2 - 0.08, c + 3, r.rect[1] + r.w / 2 + 0.08, ROAD_Z + 0.09, P.marking, 'marking');
+        else flat(r.rect[0] + r.w / 2 - 0.08, c, r.rect[0] + r.w / 2 + 0.08, c + 3, ROAD_Z + 0.09, P.marking, 'marking');
       }
     }
   }
   for (const nd of d.nodes) {
     const h = W[nd.id] / 2;
-    flat(nd.x - h, nd.y - h, nd.x + h, nd.y + h, ROAD_Z + 0.004, P.road, 'junction', { node: nd.id });
+    flat(nd.x - h, nd.y - h, nd.x + h, nd.y + h, ROAD_Z + 0.05, P.road, 'junction', { node: nd.id });
     if (skin === 'city') {                     // zebra crossings on each approach
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const e = d.edges.find((ed) => (ed.a === nd.id || ed.b === nd.id) &&
@@ -96,8 +96,8 @@ export function compose(d, o) {
         if (!e) continue;
         const hw = e.w / 2 - 0.6;
         for (let k = -hw; k <= hw - 0.5; k += 1.1) {
-          if (dx) { const x = nd.x + dx * (h + 1.2); flat(Math.min(x, x + dx * 2.6), nd.y + k, Math.max(x, x + dx * 2.6), nd.y + k + 0.5, ROAD_Z + 0.008, P.marking, 'marking'); }
-          else { const y = nd.y + dy * (h + 1.2); flat(nd.x + k, Math.min(y, y + dy * 2.6), nd.x + k + 0.5, Math.max(y, y + dy * 2.6), ROAD_Z + 0.008, P.marking, 'marking'); }
+          if (dx) { const x = nd.x + dx * (h + 1.2); flat(Math.min(x, x + dx * 2.6), nd.y + k, Math.max(x, x + dx * 2.6), nd.y + k + 0.5, ROAD_Z + 0.09, P.marking, 'marking'); }
+          else { const y = nd.y + dy * (h + 1.2); flat(nd.x + k, Math.min(y, y + dy * 2.6), nd.x + k + 0.5, Math.max(y, y + dy * 2.6), ROAD_Z + 0.09, P.marking, 'marking'); }
         }
       }
     }
@@ -108,7 +108,7 @@ export function compose(d, o) {
     const x0 = k.x0 - 2, y0 = k.y0 - 2, x1 = k.x1 + 2, y1 = k.y1 + 2;
     box(x0, y0, ROAD_Z, x1, y1, 0, P.walk, { role: 'plinth', rwc: 'sidewalk', group: 'plinth', solid: false, blk: k.id });
     surfaces.push({ x0, y0, x1, y1, z: 0, kind: 'block', blk: k.id });
-    if (k.kind === 'built' || k.kind === 'hospital') flat(k.x0, k.y0, k.x1, k.y1, 0.006, P.lot, 'lot', { blk: k.id });
+    if (k.kind === 'built' || k.kind === 'hospital') flat(k.x0, k.y0, k.x1, k.y1, 0.01, P.lot, 'lot', { blk: k.id });
   }
 
   // ------------------------------------------------------------ buildings
@@ -150,7 +150,9 @@ export function compose(d, o) {
           { group: 'pk' + b.id, bidNear: b.id });
       }
     } else {
-      box(b.x0, b.y0, 0, b.x1, b.y1, hBase, wall, { ...tagB, role: 'body', rwc: 'storey', storeyH: STOREY, ...hospTag });
+      // a stone/render base course on the ground storey, the upper body above it
+      box(b.x0, b.y0, 0, b.x1, b.y1, gf, hosp ? wall : P.base, { ...tagB, role: 'base', rwc: 'storey', storeyH: gf, ...hospTag });
+      if (hBase > gf + 0.01) box(b.x0, b.y0, gf, b.x1, b.y1, hBase, wall, { ...tagB, role: 'body', rwc: 'storey', storeyH: STOREY, support: 'host', ...hospTag });
     }
     occupied.push([b.x0 - 1.4, b.y0 - 1.4, b.x1 + 1.4, b.y1 + 1.4]);
     // floor slab lips: the storey modules read from the street
@@ -160,7 +162,7 @@ export function compose(d, o) {
       box(b.x0 - ex.w, b.y0 - 0.1, z - 0.12, b.x1 + ex.e, b.y1 + 0.1, z + 0.12, P.slab, { ...tagB, role: 'slab', rwc: 'slab', support: 'host' });
     }
     // roof slab cap
-    box(b.x0 - ex.w / 2, b.y0 - 0.05, hBase - 0.02, b.x1 + ex.e / 2, b.y1 + 0.05, hBase + 0.08, hosp ? P.hospRoof : P.roof, { ...tagB, role: 'roof', rwc: 'roof', support: 'host' });
+    box(b.x0 - ex.w / 2, b.y0 - 0.05, hBase - 0.02, b.x1 + ex.e / 2, b.y1 + 0.05, hBase + 0.08, hosp ? P.hospRoof : P.roofs[(b.id * 3 + b.blk) % P.roofs.length], { ...tagB, role: 'roof', rwc: 'roof', support: 'host' });
 
     // --- façades
     const faces = [
@@ -176,6 +178,17 @@ export function compose(d, o) {
       const nb = Math.max(1, Math.floor((f.len - 1.2) / BAY)), pitch = f.len / nb;
       const at = (t) => (f.side === 's' || f.side === 'n')
         ? [f.side === 's' ? f.x0 + t : f.x1 - t, f.y] : [f.x, f.side === 'e' ? f.y0 + t : f.y1 - t];
+      // pilasters every second bay (and at the corners): the structural grid
+      // reads on the façade, which gives the big footprints a human scale
+      const z0p = b.soft && front ? gf : 0;
+      for (let k = 0; k <= nb; k += (k === nb - 1 ? 1 : 2)) {
+        const o = 0.12, wdt = 0.22, [px, py] = at(Math.min(f.len - wdt, Math.max(wdt, pitch * k)));
+        const out = { s: [0, -o], n: [0, o], e: [o, 0], w: [-o, 0] }[f.side];
+        const along = f.side === 's' || f.side === 'n';
+        const cx = px + out[0] / 2, cy = py + out[1] / 2;
+        box(along ? cx - wdt : cx - o / 2, along ? cy - o / 2 : cy - wdt, z0p, along ? cx + wdt : cx + o / 2, along ? cy + o / 2 : cy + wdt, hBase,
+          hosp ? P.slab : P.pilaster, { ...tagB, role: 'pilaster', rwc: 'pilaster', support: 'host' });
+      }
       for (let s = 0; s < b.storeys; s++) {
         const z = s === 0 ? 0 : gf + (s - 1) * STOREY;
         for (let k = 0; k < nb; k++) {
@@ -194,7 +207,7 @@ export function compose(d, o) {
             part('door', x, y, z, yaw, 1, 1, 1, tagB);
             continue;
           }
-          part('win', x, y, z, yaw, 1, 1, 1, tagB);
+          part('win', x, y, z, yaw, 1.3, 1, 1, tagB);
           // wall AC units sit on brackets under a window, back and sides only
           if (s > 0 && !front && h % 19 === 0 && has('ac')) part('ac', x, y, z + 0.18, yaw, 1, 1, 1, tagB);
         }
@@ -254,6 +267,16 @@ export function compose(d, o) {
       }
     }
 
+    // --- stair bulkhead: every flat-roofed mid-rise has one; it gives the roof a
+    // human scale. Front-left quarter, clear of the tank slots (back) and the
+    // added storey (which replaces it).
+    if (!b.added && b.storeys >= 3 && !hosp && (b.x1 - b.x0) > 14 && (b.y1 - b.y0) > 18) {
+      const bx0 = b.x0 + 2.2, bx1 = bx0 + 3.6, by0 = fs ? b.y0 + 4.5 : b.y1 - 7.7, by1 = by0 + 3.2;
+      box(bx0, by0, hBase + 0.08, bx1, by1, hBase + 2.78, wall, { ...tagB, role: 'bulkhead', rwc: 'stair_bulkhead', support: 'roof' });
+      box(bx0 - 0.1, by0 - 0.1, hBase + 2.78, bx1 + 0.1, by1 + 0.1, hBase + 2.92, P.slab, { ...tagB, role: 'slab', rwc: 'slab', support: 'host' });
+      part('door', (bx0 + bx1) / 2, fs ? by0 : by1, hBase + 0.08, fs ? 0 : Math.PI, 1, 1, 1, tagB);
+    }
+
     // --- hospital roof sign
     if (hosp) part('hosp_sign', (b.x0 + b.x1) / 2, fs ? b.y1 - 3 : b.y0 + 3, hBase + 0.08, yawF, 1, 1, 1, { ...tagB, ...hospTag });
 
@@ -307,13 +330,13 @@ export function compose(d, o) {
 
   for (const s of d.spaces) {
     const park = s.kind === 'park';
-    flat(s.x0, s.y0, s.x1, s.y1, 0.006, park ? P.lawn : P.field, park ? 'lawn' : 'field',
+    flat(s.x0, s.y0, s.x1, s.y1, 0.01, park ? P.lawn : P.field, park ? 'lawn' : 'field',
       park ? { shelter: { beds: 4, accepts: ['general'], needs: ['water', 'food'] }, space: s.id } : { space: s.id });
     const cx = (s.x0 + s.x1) / 2, cy = (s.y0 + s.y1) / 2;
     if (park) {
-      flat(cx - 1.5, s.y0, cx + 1.5, s.y1, 0.012, P.path, 'path');
-      flat(s.x0, cy - 1.5, s.x1, cy + 1.5, 0.012, P.path, 'path');
-      flat(cx + 8, cy + 8, cx + 26, cy + 20, 0.02, P.water, 'pond');
+      flat(cx - 1.5, s.y0, cx + 1.5, s.y1, 0.05, P.path, 'path');
+      flat(s.x0, cy - 1.5, s.x1, cy + 1.5, 0.05, P.path, 'path');
+      flat(cx + 8, cy + 8, cx + 26, cy + 20, 0.09, P.water, 'pond');
       // tree clusters in the four lawns, kept off the paths
       for (let k = 0; k < 18; k++) {
         const qx = k % 2 ? 1 : -1, qy = (k >> 1) % 2 ? 1 : -1;
@@ -326,10 +349,10 @@ export function compose(d, o) {
         part('animal', cx - 20 + u01(k, 31) * 14, cy - 22 + u01(k, 32) * 12, 0, u01(k, 33) * 6.28, 1, 1, 1, { layer: 'ambient', anim: 'graze' });
     } else {
       // a playing field: track ring and pitch, goals at both ends
-      flat(s.x0 + 4, s.y0 + 4, s.x1 - 4, s.y1 - 4, 0.01, P.track, 'track');
-      flat(s.x0 + 8, s.y0 + 8, s.x1 - 8, s.y1 - 8, 0.014, P.field, 'pitch');
+      flat(s.x0 + 4, s.y0 + 4, s.x1 - 4, s.y1 - 4, 0.05, P.track, 'track');
+      flat(s.x0 + 8, s.y0 + 8, s.x1 - 8, s.y1 - 8, 0.09, P.field, 'pitch');
       if (skin === 'city') {
-        flat(cx - 0.08, s.y0 + 8, cx + 0.08, s.y1 - 8, 0.018, P.marking, 'marking');
+        flat(cx - 0.08, s.y0 + 8, cx + 0.08, s.y1 - 8, 0.13, P.marking, 'marking');
         part('goal', s.x0 + 9.6, cy, 0, Math.PI / 2, 1, 1, 1);
         part('goal', s.x1 - 9.6, cy, 0, -Math.PI / 2, 1, 1, 1);
       } else for (let k = 0; k < 5; k++) part('goal', cx - 16 + k * 8, cy + (k % 2 ? 10 : -10), 0, 0, 1, 1, 1);
@@ -414,6 +437,14 @@ export function compose(d, o) {
     // debris: a ring of rubble round each failed building, and piles across every closed street
     for (const bid of out.collapsed) {
       const b = d.buildings[bid];
+      // the mound: broken slabs heaped over the footprint, highest in the middle
+      const nx = Math.max(2, Math.round((b.x1 - b.x0) / 7)), ny = Math.max(2, Math.round((b.y1 - b.y0) / 7));
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+        const x = b.x0 + ((i + 0.5) * (b.x1 - b.x0)) / nx, y = b.y0 + ((j + 0.5) * (b.y1 - b.y0)) / ny;
+        const mid = 1 - Math.hypot((i + 0.5) / nx - 0.5, (j + 0.5) / ny - 0.5);
+        const s = 2.4 + 1.6 * mid + u01(bid * 31 + i, j) * 0.8;
+        snap(part((i + j) & 1 ? 'debris_a' : 'debris_b', x, y, 0, u01(bid, i * 17 + j) * 6.28, s, s, s * (0.8 + mid), { group: 'rubble', rubble: true, bidNear: bid, layer: 'post' }));
+      }
       const m = Math.round((b.x1 - b.x0 + b.y1 - b.y0) / 3);
       for (let k = 0; k < m; k++) {
         const a = (k / m) * Math.PI * 2, rx = (b.x1 - b.x0) / 2 + 1.5, ry = (b.y1 - b.y0) / 2 + 1.5;

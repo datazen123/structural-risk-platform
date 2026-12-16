@@ -45,6 +45,7 @@ const kits = new Map();                             // skin id -> Map(role -> ge
 let cam = { tx: 150, ty: 150, yaw: 0.5, pitch: 0.95, dist: 300 }, goal = null;
 let tool = 2, sel = -1, draftHood = 0, draft = [], selTok = -1;
 let clockMs = 0, lastNow = 0, paused = false, running = false;
+let autoplaying = false;
 let pulses = [], flow = null, flowAcc = 0, raf = 0, hazardAt = -1, dailyN = 0;
 const inset = { top: 0, bottom: 0 };
 let W = 390, H = 844;
@@ -80,6 +81,11 @@ function resize() {
   octx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (game) layout();
   dirty();
+}
+// the bottom sheet changes height with its content: keep the 3D view framed above it
+if (typeof ResizeObserver === 'function') {
+  const ro = new ResizeObserver(() => { if (game && hazardAt < 0) { layout(); dirty(); } });
+  ro.observe($('panel')); ro.observe($('tools'));
 }
 (function () {
   const vv = window.visualViewport;
@@ -139,8 +145,8 @@ async function newGame(seed, isDaily = false) {
   world.setConvoy([]); world.setCrowd([]);
   layout();
   const A = area();
-  cam = fitCam(game.d, A.aspect, 0.92, 0.55, 0.0);
-  cam.dist *= 0.5;
+  cam = fitCam(game.d, A.aspect, 0.86, 0.55, 0.0);
+  cam.dist *= 0.4;
   goal = null;
   running = $('intro').hidden; paused = false;
   await rebuild();
@@ -159,10 +165,10 @@ function layout() {
   const ins = insetFor(st === 'done' ? 'route' : st);
   inset.top = ins.top; inset.bottom = ins.bottom;
   $('camctl').style.bottom = (ins.bottom + 10) + 'px';
-  if ((st === 'route' || st === 'triage' || st === 'done') && hazardAt < 0) frameTop(true);
+  if ((st === 'route' || st === 'triage' || st === 'done') && hazardAt < 0 && !flow) frameTop(true);
 }
 function frameTop(instant) {
-  const c = fitCam(game.d, area().aspect, 1.12, 0.18, 0.015, 14);
+  const c = fitCam(game.d, area().aspect, 1.12, 0.18, 0.06, 18);
   if (instant || reduced.matches) { cam = c; goal = null; } else goal = c;
 }
 function renderStage() {
@@ -185,10 +191,24 @@ function renderStage() {
 }
 
 // ---------------------------------------------------------------- SPOT
+/**
+ * THE SEAM for the adaptive Spot round (tutorial, one category at a time,
+ * difficulty from a skill model; branch feature/brace-adaptive). HD never
+ * decides what a round asks for: it asks the shared sim here and renders the
+ * answer. Until the sim exposes a round config, every class is asked at once
+ * (the MVP's current behaviour). Expected shape: { classes: number[], hint?: string }.
+ */
+export function spotRoundConfig() {
+  if (game && typeof game.roundConfig === 'function') return game.roundConfig();
+  return { classes: [0, 1, 2, 3, 4] };
+}
 function buildTools() {
   const row = $('toolrow');
   row.innerHTML = '';
+  const round = spotRoundConfig();
+  if (!round.classes.includes(tool)) tool = round.classes[0];
   Wd().feature.forEach((name, k) => {
+    if (!round.classes.includes(k)) return;
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'tool'; b.id = 'tool' + k;
     b.style.setProperty('--c', CLS_COLOR[k]);
@@ -423,7 +443,7 @@ function runEvac() {
   $('panel').innerHTML = `<div class="grab"></div><h2>Evacuating…</h2><p id="flowtxt" aria-live="off">0 of ${flow.total} ${Wd().residents} safe</p><div class="bar"><i id="flowbar" style="width:0"></i></div>
     <div class="row" style="margin-top:10px"><button class="btn alt" id="skip" type="button">Skip to result</button></div>`;
   $('skip').onclick = () => { while (!flow.done) flow.step(); };
-  if (reduced.matches) while (!flow.done) flow.step();
+  if (reduced.matches && !autoplaying) while (!flow.done) flow.step();
   dirty();
 }
 function flowTick(dt) {
@@ -920,6 +940,13 @@ function overlay(now) {
       c.fillText(game.routes[h.id] ? '✓' : String(h.id + 1), x, y + 0.5);
       label(flow ? `${flow.evac[h.id]}/${h.pop}` : Wd().hoods[h.id], x, y + 26, HOOD_COL[h.id], 12.5);
     }
+    // evacuees as crisp dots too: the 3D figures are 1.7 m tall, too small to read from the overview
+    if (flow) for (const p of flow.packs) {
+      const [wx, wy] = flow.pos(p), [x, y, z] = P(wx, wy, 1);
+      if (z <= 0) continue;
+      c.fillStyle = HOOD_COL[flow.routes[p.r].hood]; c.strokeStyle = '#fff'; c.lineWidth = 1.5;
+      c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); c.stroke();
+    }
     if (tri) {
       const marks = [[d.hospitals[0].node, Wd().origin, '+'], [d.hospitals[1].node, Wd().dest[0], '1'], [d.hospitals[2].node, Wd().dest[1], '2'], [d.depot.node, 'Depot', '▣']];
       const cx = (d.extent.x0 + d.extent.x1) / 2, cy = (d.extent.y0 + d.extent.y1) / 2;
@@ -964,13 +991,65 @@ window.__braceHD = {
   manifest: () => man,
   postManifest: () => (game && game.outcome ? postManifest() : null),
   scene: () => world.sceneManifest(),
-  fps: () => fps, dpr: () => world.dpr,
+  fps: () => fps, dpr: () => world.dpr, world: () => world,
   /** Pose the camera for screenshots: {tx,ty,yaw,pitch,dist} or 'overview'. */
   pose: (p) => { goal = null; cam = p === 'overview' ? fitCam(game.d, area().aspect, 1.0, 0.5, 0.02, 14) : { ...cam, ...p }; dirty(); },
   skin: (id) => setSkin(id),
   look: (st) => world.setLook(st, true),
   settle: () => { world.frame(0.016); world.setCam(cam, area(), W, H, 0); world.render(); overlay(performance.now()); },
-  kitMeta
+  kitMeta,
+  /** Play forward to a stage through the same event paths the UI uses (screenshots, demos). */
+  autoplay: async (until) => {
+    autoplaying = true;
+    const closeSheets = () => { const n = resultNext; $('result').hidden = true; resultNext = null; if (n) n(); };
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    $('intro').hidden = true; running = true;
+    if (game.stage === 'spot' && until !== 'spot') {
+      for (const f of game.d.features) {
+        if (f.change) continue;
+        const [x, y, z] = P(f.x, f.y, f.z);
+        if (z <= 0 || x < 10 || x > W - 10 || y < inset.top + 10 || y > H - inset.bottom - 10) continue;
+        tool = f.cls; spotTap(x, y);
+        if (game.stage !== 'spot') break;
+      }
+      buildTools();
+      if (game.stage === 'spot') endSpot();
+      closeSheets();
+    }
+    if (game.stage === 'score' && until !== 'score-change') {
+      if (!game.changed) { $('ack').click(); await wait(300); }
+      const sc = game.scores();
+      const top = game.d.buildings.filter((b) => b.use !== 'hospital').sort((a, b) => sc[b.id].score - sc[a.id].score).slice(0, 3);
+      for (const b of top) game.apply([EV.BRACE, tds(), b.id]);
+      sel = top[0].id; scorePanel(); tints();
+      if (until === 'score') { goal = null; frameTop(true); return; }
+      quake(); await wait(reduced.matches ? 200 : 4500); closeSheets();
+    }
+    if (game.stage === 'route' && until !== 'route-empty') {
+      const d = game.d, bl = game.outcome.blocked;
+      const adj = d.nodes.map(() => []); for (const e of d.edges) if (!bl.has(e.id)) { adj[e.a].push(e.b); adj[e.b].push(e.a); }
+      d.hoods.forEach((h) => {
+        const prev = { [h.node]: -1 }, q = [h.node];
+        while (q.length) { const u = q.shift();
+          const sp = d.spaces.findIndex((s) => s.entry.includes(u));
+          if (sp >= 0) { const p = []; for (let x = u; x !== -1; x = prev[x]) p.unshift(x); game.apply([EV.ROUTE, tds(), h.id, sp, p.length, ...p]); return; }
+          for (const v of adj[u]) if (!(v in prev)) { prev[v] = u; q.push(v); } }
+      });
+      routePanel(); refreshRibbons();
+      if (until === 'route') return;
+      runEvac();
+      if (until === 'evac') { for (let k = 0; k < 150 && !flow.done; k++) flow.step(); flowTick(0); return; }
+      while (!flow.done) flow.step();
+      flowTick(0); closeSheets();
+    }
+    if (game.stage === 'triage') {
+      const plan = solve(game.sc).assign;
+      plan.forEach((a, i) => { if (a >= 0) game.apply([EV.ASSIGN, tds(), i, a + 1]); });
+      triagePanel();
+      if (until === 'triage') return;
+      dispatch(); await wait(2600); closeSheets();
+    }
+  }
 };
 
 if ('serviceWorker' in navigator && import.meta.env.MODE !== 'single' && import.meta.env.PROD && /^https?:/.test(location.protocol)) {

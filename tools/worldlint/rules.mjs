@@ -33,7 +33,7 @@ function groundZ(m, x, y) {
   for (const s of m.surfaces) if (x >= s.x0 - 1e-6 && x <= s.x1 + 1e-6 && y >= s.y0 - 1e-6 && y <= s.y1 + 1e-6) z = Math.max(z, s.z);
   return z;
 }
-const SOLID_BOX = new Set(['body', 'core', 'added', 'annex', 'roof', 'slab']);
+const SOLID_BOX = new Set(['base', 'body', 'core', 'added', 'annex', 'roof', 'slab', 'bulkhead']);
 function topsUnder(m, x, y, bid) {
   const out = [];
   for (const it of m.items) if (it.kind === 'box' && SOLID_BOX.has(it.role) && (bid == null || it.bid === bid || bid < 0)) {
@@ -102,7 +102,23 @@ function shapes(it, kit) {
 function overlap(p, q, tol) {
   return Math.min(p[3], q[3]) - Math.max(p[0], q[0]) > tol && Math.min(p[4], q[4]) - Math.max(p[1], q[1]) > tol && Math.min(p[5], q[5]) - Math.max(p[2], q[2]) > tol;
 }
+/** Coplanar ground decals of different kinds that overlap must sit >= 3 cm apart or they z-fight (flicker). */
+function zfight(m, out) {
+  const flats = m.items.filter((it) => it.kind === 'flat' && it.layer !== 'post' && it.role !== 'terrain');
+  for (let i = 0; i < flats.length; i++) for (let j = i + 1; j < flats.length; j++) {
+    const A = flats[i], B = flats[j];
+    if (A.col === B.col) continue;                       // same colour: no visible fight
+    if (Math.abs(A.z - B.z) >= 0.03) continue;
+    const a = A.aabb, b = B.aabb;
+    const o = [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[3], b[3]), Math.min(a[4], b[4])];
+    if (o[2] - o[0] <= 0.01 || o[3] - o[1] <= 0.01) continue;
+    const top = Math.max(A.z, B.z);
+    if (flats.some((C) => C.z >= top + 0.03 && C.aabb[0] <= o[0] + 1e-6 && C.aabb[1] <= o[1] + 1e-6 && C.aabb[3] >= o[2] - 1e-6 && C.aabb[4] >= o[3] - 1e-6)) continue;   // hidden under a decal above
+    out.push({ rule: 'no_interpenetration', level: 'error', i: A.i, j: B.i, msg: `${A.role} and ${B.role} are coplanar (${A.z} vs ${B.z} m) and will z-fight` });
+  }
+}
 function interpenetration(m, out, kit) {
+  zfight(m, out);
   const solids = m.items.filter((it) => it.solid && it.kind !== 'flat' && it.role !== 'plinth' && it.layer !== 'ambient' && !it.rubble);
   const cell = 12, grid = new Map();
   const sh = solids.map((it) => shapes({ ...it, _skin: m.skin }, kit));
@@ -150,7 +166,16 @@ function scale(m, out, kit) {
 function structural(m, out) {
   const byB = new Map();
   for (const it of m.items) if (it.bid >= 0) { if (!byB.has(it.bid)) byB.set(it.bid, []); byB.get(it.bid).push(it); }
+  const EDGE = ['leg', 'coping', 'parapet', 'roofcap', 'mushcap', 'roof', 'slab'];
+  const onRoof = (it) => (it.support === 'roof' || it.role === 'added') && !EDGE.includes(it.role);
   for (const [bid, list] of byB) {
+    // things on the same roof must not run into each other (a tank into the added storey, a sign into a bulkhead)
+    const roof = list.filter(onRoof);
+    for (let i = 0; i < roof.length; i++) for (let j = i + 1; j < roof.length; j++) {
+      const A = roof[i], B = roof[j];
+      if (A.fid >= 0 && A.fid === B.fid) continue;
+      if (overlap(A.aabb, B.aabb, 0.05)) out.push({ rule: 'structural', level: 'error', i: A.i, msg: `${A.role} and ${B.role} on the roof of b${bid} run into each other` });
+    }
     for (const it of list) {
       if (it.role === 'added' && it.supportBox) {
         const [x0, y0, x1, y1] = it.supportBox, a = it.aabb, o = TOL.overhang;
@@ -183,8 +208,9 @@ function structural(m, out) {
 // ---------------------------------------------------------------- 5 label truth + visibility
 export function poses(d, aspect) {
   const out = [];
-  for (const zoom of [0.5, 0.32]) for (let k = 0; k < 8; k++) {
-    const c = fitCam(d, aspect, 0.92, 0.55 + (k * Math.PI) / 4, 0.0);
+  // the opening camera (main.js newGame) and the eight yaws the rotate buttons reach, plus closer looks
+  for (const zoom of [0.4, 0.32]) for (let k = 0; k < 8; k++) {
+    const c = fitCam(d, aspect, 0.86, 0.55 + (k * Math.PI) / 4, 0.0);
     c.dist *= zoom; out.push(c);
     if (zoom < 0.5) {                       // closer looks centred on each block
       for (const b of d.blocks) out.push({ ...c, tx: (b.x0 + b.x1) / 2, ty: (b.y0 + b.y1) / 2 });
@@ -209,7 +235,7 @@ function rayBlocked(B, px, py, pz, boxes) {
 }
 function labelTruth(m, out, d, aspect) {
   const feats = d.features.filter((f) => !f.change || m.change === f.id);
-  const occl = m.items.filter((it) => it.kind === 'box' && (it.role === 'body' || it.role === 'core' || it.role === 'added' || it.role === 'annex')).map((it) => it.aabb);
+  const occl = m.items.filter((it) => it.kind === 'box' && ['base', 'body', 'core', 'added', 'annex', 'bulkhead'].includes(it.role)).map((it) => it.aabb);
   const P = poses(d, aspect).map((c) => ({ c, B: basis(c) }));
   for (const f of feats) {
     const tagged = m.items.filter((it) => it.fid === f.id);

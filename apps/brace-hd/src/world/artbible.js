@@ -45,9 +45,9 @@ export const PALETTE = {
     world: {
       ground: '#a9b89a', road: '#7c7f84', roadWide: '#74777c', marking: '#eeeae0', walk: '#d9d4ca', lot: '#cdc7bb',
       lawn: '#93b97c', field: '#86b06e', track: '#c98e6a', path: '#e3dccd', water: '#5b9bd5',
-      slab: '#e9e5dc', roof: '#b9b3a8', core: '#5b5f66', added: '#e7c9a3', hospital: '#f4f1ec', hospRoof: '#d5d9dc',
+      slab: '#ece8df', roof: '#d6d1c8', roofs: ['#d6d1c8', '#a9bfa6', '#c4bdb2', '#aab6c0'], pilaster: '#b8b0a3', core: '#5b5f66', base: '#a9a093', added: '#e7c9a3', hospital: '#f4f1ec', hospRoof: '#d5d9dc',
       warehouse: '#c3c7cb', wires: '#3d444d',
-      walls: ['#e6e1d8', '#d9d2c5', '#cfc8bd', '#e2d6c6', '#c8ccd0', '#d6c2ae'],
+      walls: ['#e6e1d8', '#d9cbb5', '#c7ccd2', '#e3d3bf', '#d2b9a0', '#bfc8c0'],
       heat: ['#a7cfb0', '#f2cf7a', '#e8794f'], braced: '#2f7d5b', blocked: '#b42318', sky: ['#9fc3e6', '#f7dcc0']
     },
     kit: ['#f1eee8', '#3d444d', '#4f6b80', '#b9b1a4', '#6b7178', '#bfb7a9', '#e9e7e1', '#8a9096', '#2a2d31',
@@ -60,9 +60,9 @@ export const PALETTE = {
     world: {
       ground: '#a9cf8a', road: '#d9c08f', roadWide: '#e0c995', marking: '#c9ad78', walk: '#c6dea6', lot: '#b4d38f',
       lawn: '#93c47d', field: '#a8cf8a', track: '#d9c08f', path: '#ead9ac', water: '#5fb3e6',
-      slab: '#8a5a3a', roof: '#a8744a', core: '#5a3b26', added: '#f3d9a6', hospital: '#fff3df', hospRoof: '#f2a7a0',
+      slab: '#9b6a43', roof: '#c89f72', roofs: ['#c89f72', '#b98d5e', '#d2ad7e'], pilaster: '#7a4f31', core: '#5a3b26', base: '#a9a39a', added: '#f3d9a6', hospital: '#fff3df', hospRoof: '#f2a7a0',
       warehouse: '#b98556', wires: '#6e4a2f',
-      walls: ['#b98556', '#a8744a', '#c79a6b', '#9b6a43', '#d1b48c'],
+      walls: ['#d9b98c', '#c9a173', '#e0c49a', '#b98d5e', '#d6b48a'],
       heat: ['#bfe3a1', '#ffd166', '#ff7b6b'], braced: '#2e8b57', blocked: '#c2412d', sky: ['#a8d8f0', '#ffe2b8']
     },
     kit: ['#6e4a2f', '#c79a6b', '#ffd88a', '#5aa05f', '#6fb26a', '#4c8f57', '#fff3df', '#a9a39a', '#e3c48c',

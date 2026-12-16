@@ -14,8 +14,8 @@ or source in `assets/kit.json`, or its kit file has no entry here.
 
 | File | Parts | Triangles | Size (meshopt) |
 |---|---|---|---|
-| `assets/kit-city.glb` | 28 | 4664 | 122.0 KB |
-| `assets/kit-grove.glb` | 28 | 3472 | 113.6 KB |
+| `assets/kit-city.glb` | 28 | 4664 | 113.1 KB |
+| `assets/kit-grove.glb` | 28 | 3472 | 96.4 KB |
 
 Risk-feature parts carry their FEMA P-154 / GEM tag as glTF node extras
 (`fema_cls`, `fema_key`, `gem`, `p154`), so the scene's ground truth is checked

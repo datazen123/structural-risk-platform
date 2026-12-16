@@ -42,10 +42,13 @@ def mat(hexcol, rough=0.85, metal=0.0, name=None):
     return m
 
 
-def _obj(name, bm, material):
+def _obj(name, bm, material, smooth=False):
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)
     bm.free()
+    if smooth:
+        for poly in me.polygons:
+            poly.use_smooth = True
     me.materials.append(material)
     ob = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(ob)
@@ -76,7 +79,11 @@ def cyl(cx, cy, z0, z1, r, material, seg=12, r_top=None, name='cyl', bevel=0.0):
         rim = [e for e in bm.edges if all(len(f.verts) > 4 for f in e.link_faces) or len(e.link_faces) == 2 and
                any(len(f.verts) > 4 for f in e.link_faces)]
         bmesh.ops.bevel(bm, geom=rim, offset=bevel, segments=2, profile=0.5, affect='EDGES')
-    return _obj(name, bm, material)
+    # smooth sides, crisp caps: split the cap faces off by marking them flat
+    ob = _obj(name, bm, material)
+    for poly in ob.data.polygons:
+        poly.use_smooth = abs(poly.normal.z) < 0.7
+    return ob
 
 
 def blob(cx, cy, cz, rx, ry, rz, material, sub=2, name='blob', squash_seed=0):
@@ -88,7 +95,7 @@ def blob(cx, cy, cz, rx, ry, rz, material, sub=2, name='blob', squash_seed=0):
         v.co.x = cx + v.co.x * rx * k
         v.co.y = cy + v.co.y * ry * k
         v.co.z = cz + v.co.z * rz * k
-    return _obj(name, bm, material)
+    return _obj(name, bm, material, smooth=True)
 
 
 def wedge(x0, y0, z0, x1, y1, z1, material, name='wedge'):

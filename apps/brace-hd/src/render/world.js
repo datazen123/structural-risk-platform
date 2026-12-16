@@ -8,12 +8,12 @@ import {
   BufferGeometry, BufferAttribute, Float32BufferAttribute, BoxGeometry, PlaneGeometry, SphereGeometry, IcosahedronGeometry,
   Mesh, InstancedMesh, InstancedBufferAttribute, MeshStandardMaterial, MeshBasicMaterial, MeshDepthMaterial,
   ShaderMaterial, DataTexture, RGBAFormat, FloatType, NearestFilter, Matrix4, Quaternion, Vector3, Object3D,
-  PCFShadowMap, BackSide, HalfFloatType, DynamicDrawUsage, RGBADepthPacking, NoToneMapping, SRGBColorSpace
+  PCFShadowMap, BackSide, DoubleSide, HalfFloatType, DynamicDrawUsage, RGBADepthPacking, NoToneMapping, SRGBColorSpace
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   EffectComposer, RenderPass, EffectPass, BloomEffect, TiltShiftEffect, VignetteEffect, ToneMappingEffect,
-  ToneMappingMode, HueSaturationEffect, BrightnessContrastEffect, SMAAEffect
+  ToneMappingMode, HueSaturationEffect, BrightnessContrastEffect
 } from 'postprocessing';
 import { basis, FOCAL } from '../../../brace/src/cam.js';
 import { ROAD_Z } from '../world/compose.js';
@@ -25,8 +25,8 @@ const toT = (x, y, z) => new Vector3(x, z, -y);
 /** Time-of-day looks per stage. sun: [azimuth deg, elevation deg]. */
 const LOOKS = {
   city: {
-    spot: { sun: [140, 48], sunCol: '#fff2dc', sunI: 2.6, hemi: ['#cfe3ff', '#b8a88f'], hemiI: 1.05, sky: ['#7fb2e5', '#f3e6d2'], fog: '#e8e1d4', night: 0, exp: 1.0 },
-    score: { sun: [200, 38], sunCol: '#ffe7c4', sunI: 2.5, hemi: ['#d2e2fa', '#b7a58a'], hemiI: 1.0, sky: ['#8bb6e0', '#f6dcc0'], fog: '#eadfcf', night: 0, exp: 1.0 },
+    spot: { sun: [140, 44], sunCol: '#ffe9c6', sunI: 3.3, hemi: ['#b4cff7', '#9c8b72'], hemiI: 0.62, sky: ['#7fb2e5', '#f3e6d2'], fog: '#e8e1d4', night: 0, exp: 1.0 },
+    score: { sun: [200, 38], sunCol: '#ffe2b8', sunI: 3.2, hemi: ['#b8cdf0', '#9c8b72'], hemiI: 0.62, sky: ['#8bb6e0', '#f6dcc0'], fog: '#eadfcf', night: 0, exp: 1.0 },
     route: { sun: [250, 16], sunCol: '#ffc58f', sunI: 2.3, hemi: ['#b9c9ea', '#a08a74'], hemiI: 0.85, sky: ['#6f8fc7', '#f8c79a'], fog: '#e7cdb4', night: 0.55, exp: 1.0 },
     triage: { sun: [262, 9], sunCol: '#ffb27a', sunI: 1.9, hemi: ['#a3b4de', '#8f7a6a'], hemiI: 0.8, sky: ['#566fae', '#f3b98d'], fog: '#d9bfab', night: 0.9, exp: 1.05 }
   },
@@ -61,7 +61,7 @@ vec4 deform(vec4 wp, vec3 local) {
   if (iBid >= 0.0) {
     vec4 s0 = texture2D(uBld, vec2((iBid + 0.5) / uBldN, 0.25));
     float h = max(wp.y, 0.0);
-    wp.y = mix(wp.y, h * 0.16 + 0.15, s0.r);
+    wp.y = mix(wp.y, h * 0.07 + 0.1, s0.r);
     wp.x += s0.g * h * 0.08 * s0.r; wp.z += s0.b * h * 0.08 * s0.r;
     float k = clamp(h / 24.0, 0.0, 1.0) * uShake;
     wp.x += sin(uTime * 29.0 + wp.z * 0.07) * k * 0.55;
@@ -197,15 +197,15 @@ export class World {
 
   #initPost() {
     const r = this.renderer;
-    const c = this.composer = new EffectComposer(r, { frameBufferType: HalfFloatType, multisampling: 0 });
+    // MSAA on the scene target instead of SMAA: SMAA loads its lookup images
+    // asynchronously and drew blank frames after a resize in testing
+    const c = this.composer = new EffectComposer(r, { frameBufferType: HalfFloatType, multisampling: this.quality === 'low' ? 0 : 4 });
     c.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new BloomEffect({ intensity: 0.7, luminanceThreshold: 0.82, luminanceSmoothing: 0.18, mipmapBlur: true, radius: 0.7 });
-    this.tilt = new TiltShiftEffect({ offset: 0.0, rotation: 0.0, focusArea: 0.55, feather: 0.32, kernelSize: 2 });
-    const grade = [new HueSaturationEffect({ saturation: 0.12 }), new BrightnessContrastEffect({ contrast: 0.06, brightness: 0.0 })];
+    this.tilt = new TiltShiftEffect({ offset: 0.0, rotation: 0.0, focusArea: 0.55, feather: 0.32, kernelSize: 1 });
+    const grade = [new HueSaturationEffect({ saturation: 0.2 }), new BrightnessContrastEffect({ contrast: 0.12, brightness: -0.01 })];
     const tone = new ToneMappingEffect({ mode: ToneMappingMode.AGX });
     const vig = new VignetteEffect({ offset: 0.32, darkness: 0.42 });
-    this.smaa = new SMAAEffect();
-    c.addPass(new EffectPass(this.camera, this.smaa));
     c.addPass(new EffectPass(this.camera, this.bloom, ...grade, tone, vig));
     this.tiltPass = new EffectPass(this.camera, this.tilt);
     c.addPass(this.tiltPass);
@@ -266,11 +266,11 @@ export class World {
     for (const it of items) {
       const g = new BoxGeometry(it.sx, it.sz, it.sy);
       g.translate(it.x, it.z + it.sz / 2, -it.y);
-      const n = g.attributes.position.count, c = new Color(it.col).convertSRGBToLinear();
+      const n = g.attributes.position.count, c = new Color(it.col);
       // a cheap baked AO: darken the bottom 1.5 m of every wall towards the ground
       const col = new Float32Array(n * 3), bid = new Float32Array(n), tint = new Float32Array(n);
       const pos = g.attributes.position;
-      const tintable = it.role === 'body' || it.role === 'core' || it.role === 'added' || it.role === 'annex';
+      const tintable = ['body', 'base', 'core', 'added', 'annex', 'roof', 'pilaster', 'bulkhead'].includes(it.role);
       for (let i = 0; i < n; i++) {
         const y = pos.getY(i);
         const ao = it.role === 'plinth' ? 1 : 0.78 + 0.22 * Math.min(1, Math.max(0, (y - Math.max(0, it.z)) / 2.5));
@@ -296,7 +296,7 @@ export class World {
       const g = new PlaneGeometry(it.sx, it.sy);
       g.rotateX(-Math.PI / 2);
       g.translate(it.x, it.z, -it.y);
-      const n = g.attributes.position.count, c = new Color(it.col).convertSRGBToLinear();
+      const n = g.attributes.position.count, c = new Color(it.col);
       const col = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
       g.setAttribute('color', new BufferAttribute(col, 3));
@@ -314,8 +314,11 @@ export class World {
     if (!k) return null;
     const flags = ['BID', 'EMIT'];
     if (role === 'tree_a' || role === 'tree_b') flags.push('SWAY');
+    const capTint = role === 'roofcap' || role === 'mushcap';   // Grove roofs carry the heat map too
+    if (capTint) flags.push('TINT');
     const geo = k.geo.clone();
     const n = list.length, bids = new Float32Array(n);
+    if (capTint) geo.setAttribute('aTint', new InstancedBufferAttribute(new Float32Array(n).fill(1), 1));
     const mesh = new InstancedMesh(geo, this.#mat(flags), n);
     const m4 = new Matrix4();
     list.forEach((it, i) => {
@@ -419,7 +422,7 @@ export class World {
   setTint(map) {
     for (let b = 0; b < this.NB; b++) {
       const o = (this.NB + b) * 4, v = map && map.get(b);
-      if (v) { const c = new Color(v[0]).convertSRGBToLinear(); this.bldData[o] = c.r; this.bldData[o + 1] = c.g; this.bldData[o + 2] = c.b; this.bldData[o + 3] = v[1]; }
+      if (v) { const c = new Color(v[0]); this.bldData[o] = c.r; this.bldData[o + 1] = c.g; this.bldData[o + 2] = c.b; this.bldData[o + 3] = v[1]; }
       else this.bldData[o + 3] = 0;
     }
     this.bldTex.needsUpdate = true;
@@ -449,12 +452,12 @@ export class World {
     for (const r of list) {
       if (r.pts.length < 2) continue;
       const pos = [], idx = [];
-      const w = r.w || 2.6;
+      const w = r.w || 4.2;
       for (let i = 0; i < r.pts.length - 1; i++) {
         const [ax, ay] = r.pts[i], [bx, by] = r.pts[i + 1];
         const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1, nx = -dy / L * w / 2, ny = dx / L * w / 2;
         const ex = dx / L * w / 2, ey = dy / L * w / 2;      // overlap the joints
-        const z = ROAD_Z + 0.06 + i * 0.001;
+        const z = ROAD_Z + 0.22 + i * 0.002;
         const b = pos.length / 3;
         for (const [x, y] of [[ax - ex + nx, ay - ey + ny], [ax - ex - nx, ay - ey - ny], [bx + ex - nx, by + ey - ny], [bx + ex + nx, by + ey + ny]]) pos.push(x, z, -y);
         idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
@@ -462,7 +465,7 @@ export class World {
       const g = new BufferGeometry();
       g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
       g.setIndex(idx); g.computeVertexNormals();
-      const m = new MeshBasicMaterial({ color: new Color(r.col).multiplyScalar(r.dash ? 1.0 : 1.6), toneMapped: false, transparent: true, opacity: r.dash ? 0.55 : 0.92, depthWrite: false });
+      const m = new MeshBasicMaterial({ color: new Color(r.col).multiplyScalar(r.dash ? 1.0 : 1.5), toneMapped: false, transparent: true, opacity: r.dash ? 0.6 : 0.95, depthWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
       const mesh = new Mesh(g, m); mesh.renderOrder = 2;
       this.ribbons.add(mesh);
     }
@@ -574,10 +577,15 @@ export class World {
     // the bottom): render the full canvas as an offset window on that view
     cam3.setViewOffset(area.w, area.h, 0, -area.y, W, H);
     cam3.updateProjectionMatrix();
-    // tilt-shift band follows the focus point (the centre of the area)
+    // tilt-shift band follows the focus point (the centre of the area); a
+    // close, low camera gets the diorama blur, a map-like overview stays sharp
     const cy = (area.y + area.h / 2) / H;
     this.tilt.offset = (0.5 - cy) * 1.0;
-    this.tilt.focusArea = Math.min(0.75, 0.42 + 160 / Math.max(80, cam.dist));
+    const far = Math.min(1, Math.max(0, (cam.dist - 140) / 360)) * Math.min(1, cam.pitch / 1.1);
+    this.tilt.focusArea = 0.6 + 0.35 * far;
+    this.tilt.feather = 0.38 + 0.2 * far;
+    // fog scales with the view, so the overview is not washed out
+    this.scene.fog.near = cam.dist * 1.6; this.scene.fog.far = cam.dist * 5 + 900;
   }
 
   resize(W, H) {
@@ -694,7 +702,10 @@ export class World {
     let d = this.dpr;
     if (this.frameMs > 18 && d > 0.75) d = Math.max(0.75, d - 0.25);
     else if (this.frameMs < 9 && d < this.maxDpr) d = Math.min(this.maxDpr, d + 0.25);
-    if (d !== this.dpr) { this.dpr = d; this.resize(this.W, this.H); }
+    if (d !== this.dpr) {
+      this.dpr = d;
+      this.resize(this.W, this.H);
+    }
   }
 
   /** What is actually in the three.js scene, as a manifest worldlint can read:
