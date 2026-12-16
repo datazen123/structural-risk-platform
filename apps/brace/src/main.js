@@ -7,10 +7,12 @@ import { EV, cocoExport, toB64 } from './tele.js';
 import { SKINS, skinById, CLS_COLOR, icon } from './skins.js';
 import { WEIGHTS, base, aggregate, screening, FLAG_AT } from './risk.js';
 import { Flow, stepEdge } from './evac.js';
-import { DEADLINE, POINTS, solve } from './triage.js';
+import { DEADLINE, POINTS, REQUIRES, solve } from './triage.js';
 import { NAME, TITLE, VERSION } from './config.js';
 import { nextRoundConfig, updateSkill, planRound, frameCam, roundBytes, roundSeed, tutorialSeed,
   loadSkill, saveSkill, newSkill, listOf, INTRO_ORDER } from './adapt.js';
+import { revealModel, revealBuilding, HELD_CARD } from './reveal.js';
+import { Deck, riskBar, weightsDiagram, featChip, supplyIcon, deckStyles } from './deck.js';
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 const store = {
@@ -49,6 +51,10 @@ let tool = 2, sel = -1, draftHood = 0, draft = [], selTok = -1;
 let clockMs = 0, lastNow = 0, paused = false, running = false;
 let pulses = [], flow = null, flowAcc = 0, needDraw = true, raf = 0;
 const inset = { top: 0, bottom: 0 };
+/** the quake reveal (P031): { m: revealModel, card, mode: 'after'|'before', shown, at } while it is open */
+let rv = null;
+/** rendered-state manifest: every outcome marker drawn in the last frame (test hook, ux-principles.md) */
+let markers = [];
 
 const ann = (msg) => { const el = $('live'); el.textContent = ''; setTimeout(() => { el.textContent = msg; }, 30); };
 let toastT = 0;
@@ -175,6 +181,7 @@ function insetFor(stage) {
   const top = 64;
   if (stage === 'spot') return { top, bottom: ($('tools').offsetHeight || 120) };
   if (stage === 'triage') return { top, bottom: Math.round(view.H * 0.6) };
+  if (stage === 'route' && rv) return { top, bottom: deck.height || 250 };
   return { top, bottom: Math.min(Math.round(view.H * 0.46), $('panel').offsetHeight || 260) };
 }
 function layout() {
@@ -184,7 +191,7 @@ function layout() {
   inset.top = ins.top; inset.bottom = ins.bottom;
   $('camctl').style.top = '';
   $('camctl').style.bottom = (ins.bottom + 10) + 'px';
-  if (st === 'route' || st === 'triage' || st === 'done') frameTop(true);
+  if ((st === 'route' && !rv) || st === 'triage' || st === 'done') frameTop(true);
 }
 function frameTop(instant) {
   const A = view.area(inset);
@@ -200,8 +207,15 @@ function renderStage() {
   $('lvl').innerHTML = st === 'spot' ? pips(skill.level) : '';
   $('tools').hidden = st !== 'spot';
   $('camctl').hidden = !(st === 'spot' || st === 'score');
-  $('panel').hidden = st === 'spot';
+  $('panel').hidden = st === 'spot' || (st === 'route' && !!rv);
   $('clock').textContent = '';
+  if (st === 'route' && rv) {
+    const hz = W().hazard[hazard];
+    $('stagename').textContent = hz[0].toUpperCase() + hz.slice(1);
+    $('status').innerHTML = revealChip();
+    layout(); dirty();
+    return;
+  }
   if (st === 'spot') spotHud();
   if (st === 'score') scorePanel();
   if (st === 'route') routePanel();
@@ -280,7 +294,7 @@ function endSpot() {
   const s = game.spotStats();
   showResult(`<div class="kicker">${W().stage[0]} complete</div><h2>You spotted ${s.found} of ${s.total} in this district</h2>
     <dl class="stat"><div><dt>Rounds</dt><dd>${game.rounds.length}</dd></div><div><dt>Accurate (precision)</dt><dd>${s.precision}%</dd></div></dl>
-    <p>Features you have not found yet show as dashed rings. Every tap was saved as a label on this device.</p>`,
+    <p>Dashed rings: not found yet. Every tap is a label, kept on this device.</p>`,
     'Next: score the blocks', () => {
       renderStage();
       // back out from the round's close-up to the whole district for scoring
@@ -292,10 +306,10 @@ function endSpot() {
 }
 
 // ---------------------------------------------------------------- SCORE
-function tints() {
-  const sc = game.scores(), t = {};
+function tints(scores) {
+  const sc = scores || game.scores().map((x) => x.score), t = {};
   for (const b of game.d.buildings) {
-    const h = heatColor(skin, sc[b.id].score), r = skin.roof(b);
+    const h = heatColor(skin, sc[b.id]), r = skin.roof(b);
     t[b.id] = mix(skin.wall(b), h, 0.55);
     if (r) t['r' + b.id] = mix(r.color, h, 0.6);
   }
@@ -314,7 +328,10 @@ function scorePanel() {
   if (!game.changed) {
     const c = game.change, b = game.d.buildings[c.bid];
     $('status').textContent = 'New imagery arrived';
-    P.innerHTML = `<h2>Something changed</h2><div class="card">New imagery shows a <b>${W().feature[0].toLowerCase()}</b> added to ${W().building} ${b.id} since your survey. Scores re-run whenever a ${W().building} changes.</div>
+    const kn = game.scores()[b.id], parts = kn.parts.map(([cls, pts]) => ({ cls, pts }));
+    P.innerHTML = `<h2>New imagery: ${W().building} ${b.id} changed</h2><div class="card">
+      <div class="chg"><span class="chgk">Before</span>${riskBar(base(b), parts, kn.score)}</div>
+      <div class="chg"><span class="chgk" style="color:${CLS_COLOR[0]}">${icon(0, 18)} +${WEIGHTS[0]}</span>${riskBar(base(b), [...parts, { cls: 0, pts: WEIGHTS[0] }], Math.min(100, kn.score + WEIGHTS[0]))}</div></div>
       ${legend}<div class="row"><button class="btn" id="ack" type="button">Update the map</button></div>`;
     $('ack').onclick = () => {
       const r = game.apply([EV.ACK, tds()]);
@@ -326,13 +343,14 @@ function scorePanel() {
     return;
   }
   $('status').textContent = `${BRACES - game.braced.size} of ${BRACES} braces left`;
-  let selHtml = `<p>Block colours show the average score. Tap a ${W().building} to see its score, then brace up to ${BRACES} before the ${W().hazard[hazard]}.</p>`;
+  let selHtml = `<p>Tap a ${W().building} to see why it scores. Brace up to ${BRACES}.</p>`;
   if (sel >= 0) {
     const b = game.d.buildings[sel], s = game.scores()[sel];
-    const parts = s.parts.map(([c, p]) => `${W().feature[c]} +${p}`).join(' · ');
     const on = game.braced.has(sel), hosp = b.use === 'hospital';
-    selHtml = `<div class="card"><div class="row" style="justify-content:space-between"><b>${hosp ? W().origin : W().building[0].toUpperCase() + W().building.slice(1) + ' ' + b.id}</b><span class="tag ${s.score >= FLAG_AT ? 'hi' : ''}">Score ${s.score}</span></div>
-      <div style="font-size:12.5px;color:var(--ink2);margin:4px 0 8px">Height ${b.storeys + (b.added ? 1 : 0)} storeys +${base(b)}${parts ? ' · ' + parts : ' · nothing spotted'}<br>${screening(s.score)}</div>
+    selHtml = `<div class="card"><div class="row" style="justify-content:space-between"><b>${hosp ? W().origin : W().building[0].toUpperCase() + W().building.slice(1) + ' ' + b.id}</b><span class="tag">${b.storeys + (b.added ? 1 : 0)} storeys</span></div>
+      <div class="rf" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">${s.parts.length ? s.parts.map(([c]) => featChip({ cls: c, spotted: true }, W())).join('') : '<span class="tag">Nothing spotted</span>'}</div>
+      ${riskBar(base(b), s.parts.map(([cls, pts]) => ({ cls, pts })), s.score)}
+      <div style="font-size:12.5px;color:var(--ink2);margin:4px 0 8px">${screening(s.score)}</div>
       ${hosp ? '<div style="font-size:12.5px;color:var(--ink3)">The hospital is already on the retrofit list.</div>' :
       `<button class="btn ${on ? 'alt' : ''} wide" id="brace" type="button" aria-pressed="${on}">${on ? 'Remove brace' : `${W().brace} this ${W().building}`}</button>`}</div>`;
   }
@@ -357,24 +375,102 @@ function focusBuilding(bid) {
   if (reduced.matches) { cam = goal; goal = null; }
 }
 function howCard() {
-  const rows = W().feature.map((f, k) => `<tr><td><span style="color:${CLS_COLOR[k]}">●</span> ${f}</td><td>+${WEIGHTS[k]}</td></tr>`).join('');
-  showResult(`<h2>How this is scored</h2>
-    <div class="honest">This is a game score, not an engineering assessment. Like a rapid visual screening, it can only suggest a closer look by an engineer. It never says a building is safe.</div>
-    <table class="w"><tr><td>Base: 8 + 3 per storey</td><td>8–32</td></tr>${rows}<tr><td>Flag for a closer look at</td><td>${FLAG_AT}+</td></tr></table>
-    <p>Only features you spotted count. Blocks and neighbourhoods show the average of their ${W().building}s. Bracing cuts a ${W().building}'s chance of failing in the game's simulated ${W().hazard[hazard]} by 60%. Roof mass has a low weight because the evidence for it is weaker.</p>`, 'Got it', () => {});
+  const ex = { base: 23, parts: [{ cls: 2, pts: WEIGHTS[2] }, { cls: 4, pts: WEIGHTS[4] }] };
+  const exScore = ex.base + ex.parts.reduce((a, p) => a + p.pts, 0);
+  showResult(`<h2>How a ${W().building} scores</h2>
+    <div class="honest">A game score, not an engineering assessment. It can only suggest a closer look. It never says a ${W().building} is safe.</div>
+    ${weightsDiagram(W())}
+    <h3>Example</h3>
+    <div class="exrow">${featChip({ cls: 2, spotted: true }, W())}${featChip({ cls: 4, spotted: true }, W())}<span class="tag">5 storeys</span></div>
+    ${riskBar(ex.base, ex.parts, exScore)}
+    <p class="fine2">Line at ${FLAG_AT}: closer look suggested. Only features you spot count.</p>
+    <p class="fine2"><b style="color:var(--good)">⛨ ${W().brace}</b>: 60% less likely to fail.</p>`, 'Got it', () => {});
 }
 function quake() {
   const o = game.apply([EV.QUAKE, tds()]);
   if (!o) return;
   sel = -1; draftHood = 0; draft = [game.d.hoods[0].node];
+  startReveal();
+}
+
+// ---------------------------------------------------------------- QUAKE REVEAL (P031: show, don't tell)
+// The map stays visible. A short shake, then every building shows its outcome
+// in place (rubble under a red silhouette, a shield on braced buildings that
+// held) over a heat map of its true pre-event risk; a card deck walks through
+// the failures, flying the camera to each and pulsing its risk features on the
+// model. Everything here reads only sim outputs (revealModel).
+const deck = new Deck($('app'), {
+  words: () => W(),
+  heat: () => skin.world.heat,
+  announce: (m) => ann(m),
+  onFocus: (card, i, first) => {
+    if (!rv) return;
+    rv.card = card;
+    if (first) game.apply([EV.REVEAL, tds(), card.bid]);
+    revealFocus(card);
+    dirty();
+  },
+  onCompare: (mode) => { if (rv) { rv.mode = mode; ann(mode === 'before' ? 'Before: risk as you knew it' : 'After: true risk and what failed'); dirty(); } },
+  onDone: () => endReveal()
+});
+function startReveal() {
+  const m = revealModel(game);
+  rv = { m, card: m.cards[0], mode: 'after', shown: !!reduced.matches };
+  clearTimeout(toastT); $('toast').className = 'off';
   renderStage();
-  const fell = o.collapsed.size, shut = o.blocked.size;
-  const missed = [...o.collapsed].filter((b) => game.scores()[b].score < FLAG_AT).length;
-  showResult(`<div class="kicker">The ${W().hazard[hazard]}</div><h2>${fell} ${W().building}${fell === 1 ? '' : 's'} failed</h2>
-    <p>${shut} street${shut === 1 ? ' is' : 's are'} closed (red ✕)${o.cleared.size ? `; crews cleared ${o.cleared.size} more so nobody is cut off` : ''}.
-    ${game.braced.size ? `Your ${game.braced.size} braced ${W().building}${game.braced.size === 1 ? '' : 's'} had a much lower chance of failing.` : ''}
-    ${missed ? `${missed} of the failures had not been flagged from what you spotted.` : ''}</p>
-    <p>Now draw an escape route from each neighbourhood to open space.</p>`, 'Plan the routes', () => {});
+  deck.show(m);
+  layout();
+  // pull back to the whole district first, so every outcome is on screen
+  cam = clampCam(overviewCam(view.area(insetFor('route')))); goal = null;
+  const hz = W().hazard[hazard];
+  const sayIt = () => {
+    rv && (rv.shown = true);
+    ann(`${hz[0].toUpperCase() + hz.slice(1)}: ${m.failed.length} ${W().building}${m.failed.length === 1 ? '' : 's'} failed${m.held.length ? `, ${m.held.length} braced held` : ''}${m.blocked.length ? `, ${m.blocked.length} street${m.blocked.length === 1 ? '' : 's'} closed` : ''}.`);
+    if (rv) revealFocus(rv.card);
+    dirty();
+  };
+  if (reduced.matches) sayIt();
+  else {
+    cv.classList.remove('shake'); void cv.offsetWidth; cv.classList.add('shake');
+    setTimeout(() => { cv.classList.remove('shake'); sayIt(); }, 650);
+  }
+  dirty();
+}
+function endReveal() {
+  if (!rv) return;
+  rv = null; deck.close(); $('calls').innerHTML = '';
+  renderStage();
+  frameTop(reduced.matches);
+  ann(`Plan an escape route for each neighbourhood.`);
+  dirty();
+}
+/** The whole district, square to the screen (fills a phone's width best), steep enough to fill its height. */
+function overviewCam(A) {
+  const T = Math.PI / 2, yaw = T * Math.round(cam.yaw / T);
+  const f = fitCam(game.d, A.aspect, 1.0, yaw, 0, 8);
+  return { ...f, dist: f.dist * 0.94 };
+}
+/** Camera to a card's building(s), facing the street front where the risk features are. */
+function revealFocus(card) {
+  if (!rv || !rv.shown) return;
+  const d = game.d, bids = card.kind === 'failed' ? [card.bid] : card.kind === 'held' ? card.list.map((b) => b.bid) : [];
+  const A = view.area(inset);
+  if (!bids.length) { goal = clampCam(overviewCam(A)); if (reduced.matches) { cam = goal; goal = null; } return; }
+  const bs = bids.map((i) => d.buildings[i]);
+  const x0 = Math.min(...bs.map((b) => b.x0)), x1 = Math.max(...bs.map((b) => b.x1));
+  const y0 = Math.min(...bs.map((b) => b.y0)), y1 = Math.max(...bs.map((b) => b.y1));
+  const y = bs[0].front === 'n' ? Math.PI : 0, T = Math.PI * 2;
+  const yaw = y + T * Math.round((cam.yaw - y) / T);
+  const R = Math.max(44, Math.hypot(x1 - x0, y1 - y0) / 2 + 14);
+  goal = clampCam(frameCam({ tx: (x0 + x1) / 2, ty: (y0 + y1) / 2, yaw, R }, A.aspect, 0.9));
+  if (reduced.matches) { cam = goal; goal = null; }
+}
+/** Header chip: icons and counts only; a zero is not printed. */
+function revealChip() {
+  const m = rv.m, bits = [];
+  if (m.failed.length) bits.push(`<span style="color:var(--bad);font-weight:800">✕</span> ${m.failed.length} failed`);
+  if (m.held.length) bits.push(`<span style="color:var(--good);font-weight:800">⛨</span> ${m.held.length} held`);
+  return bits.join(' · ') || 'Nothing failed';
 }
 
 // ---------------------------------------------------------------- ROUTE
@@ -388,7 +484,7 @@ function routePanel() {
     return `<button type="button" class="tok ${h.id === draftHood ? 'sel' : ''}" data-hood="${h.id}" style="--c:${HOOD_COL[h.id]}"><span class="dot">${rt ? '✓' : h.id + 1}</span>${W().hoods[h.id]}<small>${h.pop}</small></button>`;
   }).join(' ');
   const h = d.hoods[draftHood];
-  P.innerHTML = `<p style="margin-bottom:8px">Tap street corners one by one, from <b style="color:${HOOD_COL[draftHood]}">${W().hoods[draftHood]}</b>'s meeting point to a green open space. Avoid red ✕ streets; narrow streets are slow.</p>
+  P.innerHTML = `<div class="howto">${routeExample(HOOD_COL[draftHood])}<p>Tap corners from <b style="color:${HOOD_COL[draftHood]}">${W().hoods[draftHood]}</b> to open space. Avoid <b style="color:var(--bad)">✕</b>.</p></div>
     <div class="kv" role="group" aria-label="Neighbourhoods">${chips}</div>
     <div class="row"><button class="btn alt" id="undo" type="button">Undo</button><button class="btn alt" id="clear" type="button">Clear</button><button class="btn" id="run" type="button" ${done ? '' : 'disabled'}>Evacuate</button></div>`;
   P.querySelectorAll('[data-hood]').forEach((b) => b.addEventListener('click', () => {
@@ -405,6 +501,19 @@ function routePanel() {
   $('clear').onclick = () => { game.apply([EV.CLEAR, tds(), draftHood]); draft = [h.node]; routePanel(); dirty(); };
   $('run').onclick = runEvac;
   requestAnimationFrame(layout);
+}
+/** A tiny animated example of drawing a route: meeting point -> corners -> open space, around a closed street. */
+function routeExample(col) {
+  const g = [14, 46, 78];
+  const streets = g.map((v) => `<path d="M${g[0]} ${v}H${g[2]}M${v} ${g[0]}V${g[2]}"/>`).join('');
+  return `<svg class="ex" viewBox="0 0 120 92" width="120" height="92" role="img" aria-label="Example: tap corner by corner from the meeting point to the open space, avoiding the closed street">
+    <rect x="86" y="58" width="30" height="30" rx="4" fill="${skin.world.park}"/>
+    <g stroke="${skin.world.street}" stroke-width="6" stroke-linecap="round" fill="none">${streets}</g>
+    <g transform="translate(62 46)"><circle r="6" fill="${skin.world.blocked}"/><path d="M-2.6 -2.6L2.6 2.6M2.6 -2.6L-2.6 2.6" stroke="#fff" stroke-width="1.8"/></g>
+    <path class="exp" d="M14 14V46H46V78H78L96 78" stroke="${col}" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    ${[[14, 46], [46, 46], [46, 78], [78, 78]].map(([x, y], i) => `<circle class="exd" style="animation-delay:${0.35 * (i + 1)}s" cx="${x}" cy="${y}" r="4.5" fill="${skin.ui['--accent']}" stroke="#fff" stroke-width="1.5"/>`).join('')}
+    <circle cx="14" cy="14" r="8" fill="${col}" stroke="#fff" stroke-width="2"/>
+  </svg>`;
 }
 function nodeAt(px, py) {
   let best = -1, bd = 30;
@@ -481,7 +590,9 @@ function late(i) {
   const t = game.sc.tokens[i], a = game.assign[i];
   return t.kind === 'patient' && a >= 0 && game.sc.dests[a].etaP > DEADLINE[t.type];
 }
-const glyph = (t) => (t.kind === 'truck' ? '▣' : String(POINTS[t.type]));
+const glyph = (t) => (t.kind === 'truck' ? supplyIcon(t.type, 15) : String(POINTS[t.type]));
+/** A supply as an icon with its state: ✓ there, ✕ missing. */
+const needIc = (type, ok, words) => `<span class="need ${ok ? 'met' : ''}" role="img" aria-label="${words} ${ok ? 'supplied' : 'missing'}">${supplyIcon(type, 14)}${ok ? '✓' : '✕'}</span>`;
 /** Waiting groups of one type collapse into one chip with a count. */
 function yardHtml() {
   const sc = game.sc, seen = new Map();
@@ -494,8 +605,9 @@ function yardHtml() {
   });
   return [...seen.values()].map(({ t, i, n, sel }) => {
     const id = sel ? selTok : i;
+    const req = t.kind === 'patient' && REQUIRES[t.type];
     const sub = t.kind === 'truck' ? 'supply' : `≤${DEADLINE[t.type]} min`;
-    return `<button type="button" class="tok ${sel ? 'sel' : ''}" data-tok="${id}" style="--c:${TYPE_COL[t.type]}" aria-pressed="${sel}" aria-label="${tokLabel(t)}, ${n} waiting, ${sub}"><span class="dot">${glyph(t)}</span><span class="tl"><b>${tokLabel(t)}</b><small>${sub}${n > 1 ? ' · ×' + n : ''}</small></span></button>`;
+    return `<button type="button" class="tok ${sel ? 'sel' : ''}" data-tok="${id}" style="--c:${TYPE_COL[t.type]}" aria-pressed="${sel}" aria-label="${tokLabel(t)}, ${n} waiting, ${t.kind === 'truck' ? 'supply' : `${req ? 'needs ' + req + ', ' : ''}within ${DEADLINE[t.type]} min`}"><span class="dot">${glyph(t)}</span><span class="tl"><b>${tokLabel(t)}${req ? ` <span class="nreq">${supplyIcon(req, 12)}</span>` : ''}</b><small>${sub}${n > 1 ? ' · ×' + n : ''}</small></span></button>`;
   }).join('');
 }
 function triagePanel() {
@@ -509,7 +621,7 @@ function triagePanel() {
       ? `<button type="button" class="pin ${selTok === i ? 'sel' : ''} ${late(i) ? 'late' : ''}" data-tok="${i}" style="--c:${TYPE_COL[t.type]}" aria-label="${tokLabel(t)}${late(i) ? ', arrives late' : ''}. Tap to move.">${glyph(t)}</button>` : '')).join('');
     const eta = D.etaP == null ? '<b style="color:var(--bad)">Cut off by closed roads</b>'
       : `Patients ${D.etaP} min · trucks ${D.etaT == null ? 'cut off' : D.etaT + ' min'}`;
-    const needs = D.needs.map((n) => `<span class="need ${sup.has(k + ':' + n) ? 'met' : ''}">${sup.has(k + ':' + n) ? '✓' : 'needs'} ${W().truck[n].toLowerCase()}</span>`).join(' ');
+    const needs = D.needs.map((n) => needIc(n, sup.has(k + ':' + n), W().truck[n])).join(' ');
     const acc = D.kind === 'shelter' ? `${W().patient.general} only` : 'any group';
     return `<div class="dest ${D.etaP == null ? 'cut' : ''} ${can[k] ? 'can' : ''}" data-dest="${k}" role="button" tabindex="0" aria-label="Send to ${W().dest[k]}">
       <div class="h"><span>${W().dest[k]}</span><span class="beds">${used}/${D.beds} beds</span></div>
@@ -518,7 +630,9 @@ function triagePanel() {
   const sent = game.assign.filter((a) => a >= 0).length;
   $('status').textContent = done ? 'Dispatched' : `${sent} of ${sc.tokens.length} sent`;
   const yard = yardHtml();
-  P.innerHTML = `<p class="lead">${selTok >= 0 ? `Now tap where <b>${tokLabel(sc.tokens[selTok])}</b> should go.` : `<b>${W().origin}</b> lost power and water. Tap or drag each group to a place that can take it in time. ICU needs power, dialysis needs water.`}</p>
+  const lost = `<span class="lostrow"><b>${W().origin}</b>${needIc('power', false, 'power')}${needIc('water', false, 'water')}</span>`;
+  P.innerHTML = `<p class="lead">${selTok >= 0 ? `Now tap where <b>${tokLabel(sc.tokens[selTok])}</b> should go.` : `${lost}Move each group somewhere that can take it in time.`}</p>
+    <div class="needkey" aria-hidden="true"><span>${W().patient.icu} needs ${supplyIcon('power', 14)}</span><span>${W().patient.dialysis} needs ${supplyIcon('water', 14)}</span></div>
     <div id="yard" aria-label="Waiting">${yard || '<span class="empty">Everyone has somewhere to go.</span>'}</div>
     ${dests}
     <div class="row"><button class="btn" id="dispatch" type="button" ${done ? 'disabled' : ''}>Dispatch</button></div>
@@ -594,8 +708,8 @@ function dispatch() {
   const best = game.best.score, pct = best ? Math.round((r.score / best) * 100) : 100;
   const stars = pct >= 95 ? 3 : pct >= 75 ? 2 : 1;
   const lost = r.rows.filter((x) => game.sc.tokens[x.tok].kind === 'patient' && x.pts === 0);
-  const why = { late: 'arrived too late', stayed: 'stayed behind', 'no-power': 'no power on arrival', 'no-water': 'no water on arrival', full: 'no bed', cut: 'cut off', accepts: 'wrong place' };
-  const lostHtml = lost.length ? `<p>${lost.map((x) => `${tokLabel(game.sc.tokens[x.tok])}: ${why[x.why] || x.why}`).join(' · ')}</p>` : '<p>Every group arrived in time with what it needed.</p>';
+  const why = { late: '⏱ too late', stayed: 'stayed behind', 'no-power': supplyIcon('power', 13) + ' no power', 'no-water': supplyIcon('water', 13) + ' no water', full: 'no bed', cut: '✕ cut off', accepts: 'wrong place' };
+  const lostHtml = lost.length ? `<div class="kv lostkv">${lost.map((x) => `<span class="tag hi">${tokLabel(game.sc.tokens[x.tok])} · ${why[x.why] || x.why}</span>`).join('')}</div>` : '<p>Every group arrived in time with what it needed.</p>';
   showResult(`<div class="kicker">${W().stage[3]} complete</div><h2>${r.score} of a possible ${best} points</h2>
     <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>${lostHtml}`, 'See your summary', finalCard);
   saveLocal();
@@ -607,7 +721,7 @@ function finalCard() {
     <table class="w"><tr><td>Features spotted</td><td>${s.found}/${s.total}</td></tr><tr><td>Label accuracy</td><td>${s.precision}%</td></tr>
     <tr><td>${W().braced} ${W().building}s</td><td>${game.braced.size}</td></tr><tr><td>${W().building[0].toUpperCase() + W().building.slice(1)}s failed</td><td>${game.outcome.collapsed.size}</td></tr>
     <tr><td>Evacuated in 10 min</td><td>${e.pct}%</td></tr><tr><td>Triage points</td><td>${t.score}/${game.best.score}</td></tr></table>
-    <p>Your ${game.labels.length} labels (${bytes.length} bytes of events) are stored on this device only. They are synthetic demo labels for a generated district.</p>
+    <p>${game.labels.length} labels · ${bytes.length} bytes · on this device only. Synthetic demo labels.</p>
     <div class="row"><button class="btn alt" id="fexport" type="button">Export labels</button><button class="btn alt" id="fsame" type="button">Replay district</button></div>`,
   'Play a new district', () => newGame(rndSeed()));
   $('fexport').onclick = () => { $('result').hidden = true; exportLabels(); };
@@ -723,7 +837,7 @@ cv.addEventListener('pointermove', (e) => {
   if (!p || !gesture) return;
   p.x = e.clientX; p.y = e.clientY;
   const st = game.stage;
-  if (!(st === 'spot' || st === 'score')) { if (Math.hypot(p.x - p.x0, p.y - p.y0) > 10) gesture.moved = true; return; }
+  if (!(st === 'spot' || st === 'score' || (st === 'route' && rv))) { if (Math.hypot(p.x - p.x0, p.y - p.y0) > 10) gesture.moved = true; return; }
   if (gesture.kind === 'two' && ptrs.size >= 2) {
     const s = twoState();
     cam = clampCam({ ...gesture.cam, dist: gesture.cam.dist * (gesture.d / Math.max(20, s.d)), yaw: gesture.cam.yaw - (s.ang - gesture.ang) });
@@ -748,7 +862,7 @@ const up = (e) => {
 };
 cv.addEventListener('pointerup', up);
 cv.addEventListener('pointercancel', (e) => { ptrs.delete(e.pointerId); gesture = null; });
-cv.addEventListener('wheel', (e) => { e.preventDefault(); if (game && (game.stage === 'spot' || game.stage === 'score')) nudge((g) => { g.dist *= e.deltaY > 0 ? 1.12 : 1 / 1.12; }); }, { passive: false });
+cv.addEventListener('wheel', (e) => { e.preventDefault(); if (game && (game.stage === 'spot' || game.stage === 'score' || rv)) nudge((g) => { g.dist *= e.deltaY > 0 ? 1.12 : 1 / 1.12; }); }, { passive: false });
 
 function tapAt(x, y) {
   if (paused || !game) return;
@@ -759,6 +873,11 @@ function tapAt(x, y) {
     const b = view.pick(px, py);
     sel = b; scorePanel(); dirty();
     if (b >= 0) ann(`${W().building} ${b} selected, score ${game.scores()[b].score}`);
+  } else if (game.stage === 'route' && rv) {
+    // tap a building on the map: open its card, if it has one
+    const b = view.pick(px, py);
+    const i = rv.m.cards.findIndex((c) => (c.kind === 'failed' ? c.bid === b : (c.list || []).some((x) => x.bid === b)));
+    if (b >= 0 && i >= 0) deck.go(i, true);
   } else if (game.stage === 'route' && !flow) routeTap(px, py);
 }
 
@@ -819,7 +938,42 @@ function draw(now) {
     heat: st === 'score' ? aggregate(game.d, game.scores()) : null,
     overlay
   };
+  if (st === 'route' && rv) {
+    // before: the map as the player knew it (spotted features only, nothing fallen yet)
+    // after: the true pre-event risk, and what failed
+    const before = rv.mode === 'before' || !rv.shown;
+    const sc = before ? rv.m.known : rv.m.risk;
+    S.tint = tints(sc); S.ring = rings(sc);
+    S.showCollapse = !before; S.hideOutcome = before;
+  }
+  markers = [];
   view.draw(S);
+  placeCalls();
+}
+/** Ground halo colour per building: moderate and high risk only. */
+function rings(sc) {
+  const r = {};
+  for (const b of game.d.buildings) if (sc[b.id] >= 35) r[b.id] = heatColor(skin, sc[b.id]);
+  return r;
+}
+/** Risk features of the focused reveal card, pulsing at their 3D positions (DOM, so testable). */
+function placeCalls() {
+  const el = $('calls');
+  if (!rv || !rv.shown || rv.mode !== 'after' || game.stage !== 'route') { if (el.childElementCount) el.innerHTML = ''; return; }
+  const c = rv.card, bs = c.kind === 'failed' ? [c.b] : c.list || [];
+  const feats = bs.flatMap((b) => b.feats);
+  const key = c.bid + ':' + feats.length;
+  if (el.dataset.k !== key) {
+    el.dataset.k = key;
+    el.innerHTML = feats.map((f) => `<span class="call ${f.spotted ? '' : 'miss'}" data-fid="${f.fid}" style="--c:${CLS_COLOR[f.cls]}">${icon(f.cls, 20)}<i class="${f.spotted ? 'ok' : 'no'}">${f.spotted ? '✓' : '?'}</i></span>`).join('');
+  }
+  const A = view.area(inset);
+  [...el.children].forEach((n) => {
+    const f = game.d.features[+n.getAttribute('data-fid')], [x, y, z] = view.P(f.x, f.y, f.z);
+    const vis = z > 0 && x > 0 && x < view.W && y > A.y && y < A.y + A.h;
+    n.style.left = x + 'px'; n.style.top = y + 'px'; n.style.display = vis ? '' : 'none';
+    if (vis) markers.push({ kind: 'feature', fid: f.id, cls: f.cls, bid: f.bid, x, y });
+  });
 }
 function label(ctx, txt, x, y, col = skin.world.label, size = 12.5, weight = 700) {
   ctx.font = `${weight} ${size}px ${skin.font}`;
@@ -830,6 +984,7 @@ function label(ctx, txt, x, y, col = skin.world.label, size = 12.5, weight = 700
 /** @param {View} v @param {CanvasRenderingContext2D} ctx */
 function overlay(v, ctx, S) {
   const d = game.d, st = game.stage, now = S.now;
+  if (st === 'route' && rv) { revealOverlay(v, ctx); return; }
   if (st === 'spot' || st === 'score') {
     for (const f of d.features) {
       if (f.change && !game.changed) continue;
@@ -938,6 +1093,66 @@ function overlay(v, ctx, S) {
     }
   }
 }
+/** Outcome marks for the reveal, each recorded in the rendered-state manifest. */
+function revealOverlay(v, ctx) {
+  const d = game.d, m = rv.m, A = v.A;
+  const on = (x, y, z) => z > 0 && x >= 0 && x <= v.W && y >= A.y && y <= A.y + A.h;
+  const focus = new Set(rv.card.kind === 'failed' ? [rv.card.bid] : (rv.card.list || []).map((b) => b.bid));
+  if (rv.mode === 'before' || !rv.shown) {
+    // what the map said before: flagged from what you spotted, and your braces
+    for (const b of d.buildings) {
+      const br = game.braced.has(b.id), flag = m.known[b.id] >= FLAG_AT;
+      if (!br && !flag) continue;
+      const [x, y, z] = v.P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h + 7);
+      if (z <= 0) continue;
+      pin(ctx, x, y, br ? skin.world.braced : skin.ui['--bad'], br ? '⛨' : '!');
+      if (on(x, y, z)) markers.push({ kind: br ? 'braced' : 'flag', bid: b.id, x, y });
+    }
+    return;
+  }
+  // closed streets: the view draws the red ×; list them
+  for (const id of m.blocked) {
+    const e = d.edges[id], a = d.nodes[e.a], b = d.nodes[e.b], [x, y, z] = v.P((a.x + b.x) / 2, (a.y + b.y) / 2, 0.5);
+    if (on(x, y, z)) markers.push({ kind: 'closed', edge: id, x, y });
+  }
+  // failed: a red dashed silhouette of what stood there, and a ✕ pin
+  for (const bid of m.failed) {
+    const b = d.buildings[bid], f = focus.has(bid);
+    ghostBox(v, ctx, b, f);
+    const [x, y, z] = v.P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h + 12);
+    if (z <= 0) continue;
+    if (f) { ctx.strokeStyle = skin.ui['--bad']; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 16, 0, 7); ctx.stroke(); }
+    pin(ctx, x, y, skin.ui['--bad'], '✕');
+    if (on(x, y, z)) markers.push({ kind: 'failed', bid, x, y });
+  }
+  // braced and held: a green shield
+  for (const bid of m.held) {
+    const b = d.buildings[bid], [x, y, z] = v.P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h + 7);
+    if (z <= 0) continue;
+    if (focus.has(bid)) { ctx.strokeStyle = skin.world.braced; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 16, 0, 7); ctx.stroke(); }
+    pin(ctx, x, y, skin.world.braced, '⛨');
+    if (on(x, y, z)) markers.push({ kind: 'held', bid, x, y });
+  }
+}
+/** The 12 edges of a building's pre-event box, dashed: "this stood here". */
+function ghostBox(v, ctx, b, strong) {
+  const P = (x, y, z) => v.P(x, y, z), h = b.h;
+  const c = [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]];
+  const lo = c.map(([x, y]) => P(x, y, 0)), hi = c.map(([x, y]) => P(x, y, h));
+  if ([...lo, ...hi].some((q) => q[2] <= 2)) return;
+  ctx.save();
+  ctx.setLineDash(strong ? [6, 4] : [4, 4]); ctx.strokeStyle = skin.ui['--bad']; ctx.lineWidth = strong ? 2.2 : 1.4;
+  ctx.globalAlpha = strong ? 0.95 : 0.7;
+  if (strong) { ctx.fillStyle = 'rgba(180,35,24,.10)'; for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; ctx.beginPath(); ctx.moveTo(lo[i][0], lo[i][1]); ctx.lineTo(lo[j][0], lo[j][1]); ctx.lineTo(hi[j][0], hi[j][1]); ctx.lineTo(hi[i][0], hi[i][1]); ctx.closePath(); ctx.fill(); } }
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    ctx.moveTo(lo[i][0], lo[i][1]); ctx.lineTo(lo[j][0], lo[j][1]);
+    ctx.moveTo(hi[i][0], hi[i][1]); ctx.lineTo(hi[j][0], hi[j][1]);
+    ctx.moveTo(lo[i][0], lo[i][1]); ctx.lineTo(hi[i][0], hi[i][1]);
+  }
+  ctx.stroke(); ctx.restore();
+}
 function pin(ctx, x, y, col, ch) {
   ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
   ctx.beginPath(); ctx.arc(x, y, 10, 0, 7); ctx.fill(); ctx.stroke();
@@ -953,6 +1168,7 @@ function polyline(ctx, v, nodes, col, w, a, dash) {
 
 // ---------------------------------------------------------------- boot
 document.title = TITLE;
+deckStyles();
 $('title').textContent = TITLE;
 $('version').textContent = `Version ${VERSION}`;
 applySkin();
@@ -968,6 +1184,12 @@ window.__brace = {
   buildingXY: (bid) => { const b = game.d.buildings[bid]; const [x, y] = view.P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h); const r = cv.getBoundingClientRect(); return [x + r.left, y + r.top]; },
   /** the exact triage optimum for the current scenario (tests check the UI can reach it) */
   solve: () => solve(game.sc),
+  /** screenshot helper: put the camera on a building at once (camera only; taps still select) */
+  focus: (bid) => { focusBuilding(bid); if (goal) { cam = goal; goal = null; } draw(performance.now()); },
+  /** rendered-state manifest: the outcome markers on screen in the last frame */
+  markers: () => markers.map((m) => ({ ...m })),
+  reveal: () => (rv ? { failed: rv.m.failed.slice(), held: rv.m.held.slice(), blocked: rv.m.blocked.slice(), cards: rv.m.cards.length,
+    i: deck.i, bid: rv.card.bid, mode: rv.mode, shown: rv.shown, deckTop: $('reveal')?.getBoundingClientRect().top ?? 0 } : null),
   name: NAME
 };
 

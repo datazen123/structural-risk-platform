@@ -24,13 +24,13 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const url = `http://127.0.0.1:${server.address().port}/brace/?seed=12345`;
 const browser = await pw.chromium.launch();
 const errors = [];
-async function page(skill) {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+async function page(skill, w = 390, h = 844, u = url) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
   if (skill) await ctx.addInitScript((s) => localStorage.setItem('brace.skill', s), JSON.stringify(skill));
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(String(e)));
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await p.goto(url); await p.waitForFunction(() => window.__brace && window.__brace.game());
+  await p.goto(u); await p.waitForFunction(() => window.__brace && window.__brace.game());
   return p;
 }
 const shot = (p, name) => p.screenshot({ path: join(OUT, name) });
@@ -58,5 +58,78 @@ await p4.tap('#begin');
 await p4.waitForFunction(() => window.__brace.game().inRound && window.__brace.settled());
 await p4.waitForTimeout(400);
 await shot(p4, '4-level4-round.png');
+
+// ---- v0.3.0: the quake reveal and the show-don't-tell panels
+await findAll(p4);
+if (await p4.$('#toblock')) await p4.tap('#toblock');
+else { await p4.tap('#resnext'); if (await p4.evaluate(() => window.__brace.game().stage === 'spot')) { await p4.tap('#mbtn'); await p4.tap('#skipblock'); } }
+await p4.tap('#resnext');
+await p4.waitForTimeout(600);
+await shot(p4, '5-score-change-bar.png');
+await p4.tap('#ack'); await p4.waitForTimeout(900);
+// select and brace the three highest-scoring buildings, as a careful player would
+const pick = await p4.evaluate(() => { const g = window.__brace.game(), sc = g.scores();
+  return g.d.buildings.filter((b) => b.use !== 'hospital').sort((a, b) => sc[b.id].score - sc[a.id].score).slice(0, 3).map((b) => b.id); });
+for (const bid of pick) {
+  await p4.evaluate((b) => window.__brace.focus(b), bid); await p4.waitForTimeout(150);
+  const [x, y] = await p4.evaluate((b) => window.__brace.buildingXY(b), bid);
+  await p4.touchscreen.tap(x, y); await p4.waitForTimeout(100);
+  if (await p4.$('#brace')) await p4.tap('#brace');
+}
+await p4.waitForTimeout(500);
+await shot(p4, '6-score-selected-bar.png');
+await p4.tap('#how'); await p4.waitForTimeout(300);
+await shot(p4, '7-score-explanation.png');
+await p4.tap('#resnext');
+await p4.tap('#quake');
+await p4.waitForFunction(() => window.__brace.reveal() && window.__brace.reveal().shown && window.__brace.settled());
+await p4.waitForTimeout(400);
+await shot(p4, '8-reveal-start.png');
+const rv = await p4.evaluate(() => window.__brace.reveal());
+await p4.tap('#rnext').catch(() => {});
+await p4.waitForFunction(() => window.__brace.settled()); await p4.waitForTimeout(500);
+await shot(p4, '9-reveal-card-failed.png');
+await p4.evaluate((n) => { for (let i = 0; i < n; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' })); }, rv.cards);
+await p4.waitForFunction(() => window.__brace.settled()); await p4.waitForTimeout(500);
+await shot(p4, '10-reveal-card-held.png');
+await p4.tap('[data-m="before"]'); await p4.waitForTimeout(300);
+await shot(p4, '11-reveal-compare-before.png');
+await p4.tap('[data-m="after"]');
+await p4.tap('#rgo'); await p4.waitForTimeout(600);
+await shot(p4, '12-route-example.png');
+// routes by the shortest open path, then triage
+const plans = await p4.evaluate(() => {
+  const g = window.__brace.game(), d = g.d, bl = g.outcome.blocked;
+  const adj = d.nodes.map(() => []); for (const e of d.edges) if (!bl.has(e.id)) { adj[e.a].push(e.b); adj[e.b].push(e.a); }
+  return d.hoods.map((h) => { const prev = { [h.node]: -1 }, q = [h.node]; while (q.length) { const u = q.shift();
+    if (d.spaces.some((s) => s.entry.includes(u))) { const p = []; for (let x = u; x !== -1; x = prev[x]) p.unshift(x); return p; }
+    for (const v of adj[u]) if (!(v in prev)) { prev[v] = u; q.push(v); } } return null; });
+});
+for (const [hd, pth] of plans.entries()) {
+  await p4.tap(`[data-hood="${hd}"]`);
+  for (const nid of pth.slice(1)) { const [x, y] = await p4.evaluate((n) => window.__brace.nodeXY(n), nid); await p4.touchscreen.tap(x, y); }
+}
+await p4.tap('#run'); await p4.tap('#skip'); await p4.waitForSelector('#result:not([hidden])'); await p4.waitForTimeout(300);
+await shot(p4, '13-route-result.png');
+await p4.tap('#resnext'); await p4.waitForTimeout(400);
+await shot(p4, '14-triage-needs.png');
+
+// ---- 360x800, a district where several buildings fail (seed 4)
+const p5 = await page({ v: 1, level: 4, intro: 31, rounds: 9, assist: 0, pace: 1, r: [104, 108, 112, 100, 98], n: [9, 9, 9, 9, 9] }, 360, 800, url.replace(/seed=\d+/, 'seed=4'));
+await p5.tap('#begin'); await p5.tap('#mbtn'); await p5.tap('#skipblock'); await p5.tap('#resnext'); await p5.tap('#ack');
+const pick5 = await p5.evaluate(() => { const g = window.__brace.game(), sc = g.scores();
+  return g.d.buildings.filter((b) => b.use !== 'hospital').sort((a, b) => sc[b.id].score - sc[a.id].score).slice(0, 3).map((b) => b.id); });
+for (const bid of pick5) {
+  await p5.evaluate((b) => window.__brace.focus(b), bid);
+  const [x, y] = await p5.evaluate((b) => window.__brace.buildingXY(b), bid);
+  await p5.touchscreen.tap(x, y); if (await p5.$('#brace')) await p5.tap('#brace');
+}
+await p5.tap('#quake');
+await p5.waitForFunction(() => window.__brace.reveal() && window.__brace.reveal().shown && window.__brace.settled()); await p5.waitForTimeout(400);
+await shot(p5, '15-360-reveal-start.png');
+await p5.tap('#rnext'); await p5.waitForFunction(() => window.__brace.settled()); await p5.waitForTimeout(500);
+await shot(p5, '16-360-reveal-failed-1.png');
+await p5.tap('#rnext'); await p5.waitForFunction(() => window.__brace.settled()); await p5.waitForTimeout(500);
+await shot(p5, '17-360-reveal-failed-2.png');
 await browser.close(); server.close();
 console.log(errors.length ? 'console errors: ' + errors.join(' | ') : 'no console errors', '->', OUT);

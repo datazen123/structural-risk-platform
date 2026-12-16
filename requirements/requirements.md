@@ -501,3 +501,29 @@ Spot stage at "0 of 20 found" with 1:23 left on the timer and five type buttons
 
 > Note, 2026-12-16: built in brace-v0.2.0 (`apps/brace/src/adapt.js`, design
 > `apps/brace/docs/design-onboarding-dda.md`).
+
+## P031 — 2026-12-16 — Brace: show which buildings were at higher risk, and why
+
+Context: the owner played Brace v0.2.0 on an iPhone. The screenshot showed the
+post-quake modal covering the map: "THE EARTHQUAKE / 2 buildings failed / 0
+streets are closed (red ×). Your 3 braced buildings had a much lower chance of
+failing. 2 of the failures had not been flagged from what you spotted. Now draw
+an escape route from each neighbourhood to open space. [Plan the routes]".
+
+> This needs to show me exactly which buildings were at higher risk, and why (the principle is you know you do not explain with only words like this pop up only has a big paragraph; you need to show)
+
+- R-P031-1 After the hazard, show on the map exactly which buildings were at
+  higher risk, and which failed or held. The map stays visible; no full-cover
+  paragraph modal.
+- R-P031-2 Show *why*: each failed building's actual risk features (the Spot
+  types), whether the player had spotted each, and its risk score before the
+  event, drawn in place on the model.
+- R-P031-3 Show, don't tell, as a standing UX rule across Brace: replace
+  paragraph explanations with visuals, icons and diagrams wherever that helps;
+  keep any text short and plain.
+- R-P031-4 Codify the rule with measurable limits and an automated check
+  (a word limit per overlay text block; every outcome visible on the map).
+- R-P031-5 Bring the same reveal to the HD client.
+
+> Note, 2026-12-16: built in brace-v0.3.0 (`apps/brace/src/reveal.js`,
+> `apps/brace/src/deck.js`, rule in `apps/brace/docs/ux-principles.md`).

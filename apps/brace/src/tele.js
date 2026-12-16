@@ -11,13 +11,14 @@ import { generate, CLS } from './district.js';
 import { dequantCam, basis, project } from './cam.js';
 import { CLASSES, NAME } from './config.js';
 
-export const VER = 1;            // 1: adds ROUND, HINT, END_ROUND (v0.2.0); v0 logs still decode
+export const VER = 2;            // 1: adds ROUND, HINT, END_ROUND (v0.2.0); 2: adds REVEAL (v0.3.0). Older logs still decode
 export const EV = { LABEL: 1, END_SPOT: 2, ACK: 3, BRACE: 4, QUAKE: 5, ROUTE: 6, CLEAR: 7, EVAC: 8, ASSIGN: 9, DISPATCH: 10,
-  ROUND: 11, HINT: 12, END_ROUND: 13 };
+  ROUND: 11, HINT: 12, END_ROUND: 13, REVEAL: 14 };
 /** Fixed payload length by kind; ROUTE is variable (hood, space, n, nodes...). */
 //  11 ROUND = round config (11 bytes) + skill snapshot (15 bytes), see adapt.js
 //  12 HINT = fid, why (0 flash for a new type, 1 idle, 2 wrong taps); 13 END_ROUND = why (1 timeout, 2 player)
-const LEN = { 1: 9, 2: 0, 3: 0, 4: 1, 5: 0, 7: 1, 8: 0, 9: 2, 10: 0, 11: 26, 12: 2, 13: 1 };
+//  14 REVEAL = bid (254: the overview card, 255: the braced-and-held card): the player viewed that quake-reveal card (no state change)
+const LEN = { 1: 9, 2: 0, 3: 0, 4: 1, 5: 0, 7: 1, 8: 0, 9: 2, 10: 0, 11: 26, 12: 2, 13: 1, 14: 1 };
 
 /** @param {{seed:number,hazard:string,skin:number}} h @param {number[][]} events */
 export function encode(h, events) {

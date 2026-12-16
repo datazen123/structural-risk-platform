@@ -11,8 +11,8 @@ import os, re, subprocess, sys, tempfile
 B = 'apps/brace'
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'dist-brace-single'
 ORDER = [('apps/game/src', 'rng'), (f'{B}/src', 'config'), (f'{B}/src', 'district'), (f'{B}/src', 'cam'),
-         (f'{B}/src', 'risk'), (f'{B}/src', 'evac'), (f'{B}/src', 'triage'), (f'{B}/src', 'tele'), (f'{B}/src', 'adapt'),
-         (f'{B}/src', 'game'), (f'{B}/src', 'skins'), (f'{B}/src', 'view'), (f'{B}/src', 'main')]
+         (f'{B}/src', 'risk'), (f'{B}/src', 'evac'), (f'{B}/src', 'triage'), (f'{B}/src', 'tele'), (f'{B}/src', 'adapt'), (f'{B}/src', 'reveal'),
+         (f'{B}/src', 'game'), (f'{B}/src', 'skins'), (f'{B}/src', 'view'), (f'{B}/src', 'deck'), (f'{B}/src', 'main')]
 parts = []
 for d, m in ORDER:
     s = open(f'{d}/{m}.js').read()

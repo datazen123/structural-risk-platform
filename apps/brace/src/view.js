@@ -103,8 +103,14 @@ export class View {
       this.#flat([[k.x0, k.y0], [k.x1, k.y0], [k.x1, k.y1], [k.x0, k.y1]], 0.06, col);
       if (sp) this.#trees(k, Wd, k.kind === 'park' ? 9 : 4);
     }
+    // heat rings: a halo on the ground around a building, in its risk colour
+    // (the quake reveal shows pre-event risk this way, even under rubble)
+    if (S.ring) for (const b of d.buildings) {
+      const col = S.ring[b.id];
+      if (col) this.#flat([[b.x0 - 2.6, b.y0 - 2.6], [b.x1 + 2.6, b.y0 - 2.6], [b.x1 + 2.6, b.y1 + 2.6], [b.x0 - 2.6, b.y1 + 2.6]], 0.07, col);
+    }
     // closures and water
-    if (S.outcome) {
+    if (S.outcome && !S.hideOutcome) {
       for (const id of S.outcome.flooded) this.#edgeRect(d.edges[id], 0.08, Wd.water, 1.15, 0.85);
       for (const id of S.outcome.blocked) if (!S.outcome.flooded.has(id)) this.#edgeRect(d.edges[id], 0.09, Wd.rubble, 0.9);
     }
@@ -121,7 +127,7 @@ export class View {
     for (const p of prims) p.cap ? this.#cap(p) : this.#box(p);
 
     // ---- overlays
-    if (S.outcome) for (const id of S.outcome.blocked) this.#blockMark(d.edges[id], Wd);
+    if (S.outcome && !S.hideOutcome) for (const id of S.outcome.blocked) this.#blockMark(d.edges[id], Wd);
     if (S.overlay) S.overlay(this, ctx, S);
   }
 

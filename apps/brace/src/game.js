@@ -35,6 +35,8 @@ export class Game {
     this.sc = null; this.assign = []; this.triage = null; this.best = null;
     /** Adaptive spot rounds, in order; `round` is the current (or last) one. */
     this.rounds = []; this.round = null;
+    /** quake-reveal cards viewed, in order: { t, bid } (255: the held card) */
+    this.views = [];
   }
   /** A round is open: started and not ended. */
   get inRound() { return !!this.round && this.round.end < 0; }
@@ -122,6 +124,14 @@ export class Game {
         this.stage = 'route';
         this.routes = d.hoods.map(() => null);
         return this.outcome;
+      case EV.REVEAL: {
+        // a reveal card was viewed (P031): recorded for UX analytics, changes nothing.
+        // payload: building id, 254 the overview card, 255 the braced-and-held card
+        const bid = ev[2];
+        if (this.stage !== 'route' || (bid < 254 && !d.buildings[bid])) return null;
+        this.views.push({ t, bid });
+        return { bid };
+      }
       case EV.ROUTE: {
         if (this.stage !== 'route') return null;
         const [, , hood, space, n, ...nodes] = ev;
@@ -210,6 +220,7 @@ export class Game {
     const out = { seed: this.seed, hazard: this.hazard, stage: this.stage, spot: s,
       rounds: this.rounds.map((R) => ({ level: R.cfg.level, cats: R.cfg.cats, targets: R.targets, why: R.why, hints: R.hints.length })),
       braced: [...this.braced].sort((a, b) => a - b), events: this.log.length };
+    if (this.views.length) out.views = this.views.map((v) => v.bid);
     if (this.outcome) out.hazardResult = { collapsed: [...this.outcome.collapsed].sort((a, b) => a - b),
       blocked: [...this.outcome.blocked].sort((a, b) => a - b) };
     if (this.evac) out.evac = this.evac;

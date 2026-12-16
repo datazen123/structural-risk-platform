@@ -4,6 +4,38 @@ Newest first. Append a block when a session ends. See `sessions/README.md`.
 
 ---
 
+## S21 — Brace v0.3.0: quake reveal, "show, don't tell" — 2026-12-16 — status: merged, tagged locally
+
+P031 (owner playtest of v0.2.0 on iPhone): the post-quake sheet was a
+paragraph over the map. "This needs to show me exactly which buildings were
+at higher risk, and why." Built on `feature/brace-quake-reveal` (worktree off
+`fba8131`), merged no-ff into `claude/hopeful-goodall-dgplvg`.
+
+**What changed:**
+- `apps/brace/src/reveal.js` (pure): `revealModel(game)` builds an overview
+  card (every building by true risk band, and its outcome), one card per
+  failed building and a braced-and-held card, from sim outputs only.
+- `apps/brace/src/deck.js` (DOM, shared with HD): the card deck, stacked risk
+  bar, weight diagram, supply icons; injects its own CSS.
+- MVP client: no modal. Shake, then outcome marks on the map over a true-risk
+  heat map; cards fly the camera and pulse features at their 3D positions.
+- `REVEAL` event (kind 14), log version 2; older logs decode.
+- Rule + checks: `apps/brace/docs/ux-principles.md`; the browser tests fail
+  any overlay text block over 25 words and compare on-map markers with the
+  sim outcome (`__brace.markers()`).
+
+**Surprises:**
+- A swipe test that aims at the card track misses after the first card: the
+  track is translated by -100%·i, so its bounding box leaves the screen. Aim
+  at the deck instead.
+- At 360 px, a header that also counted closed streets truncated; the map's
+  red × already shows them.
+
+**Next:** a real phone playtest of the reveal; the sim has no "damaged" state,
+so the reveal has none either.
+
+---
+
 ## S20 — Brace v0.2.0: onboarding + adaptive difficulty — 2026-12-16 — status: merged, tagged locally
 
 P030 (owner playtest of v0.1.0): Spot felt like 5/5 difficulty. Built on
