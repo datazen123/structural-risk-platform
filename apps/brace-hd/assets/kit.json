@@ -1,0 +1,1386 @@
+{
+ "axes": "x east, y north, z up (glTF: y up)",
+ "blender": "5.3.1",
+ "format": "brace-hd.kit.v1",
+ "generator": "tools/assets/build_kit.py",
+ "skins": {
+  "city": {
+   "file": "kit-city.glb",
+   "parts": {
+    "ac": {
+     "bbox": [
+      -0.42,
+      -0.36,
+      -0.06,
+      0.42,
+      0.0,
+      0.56
+     ],
+     "colors": [
+      "#6b7178",
+      "#8a9096",
+      "#e9e7e1"
+     ],
+     "h": 0.56,
+     "licence": "CC0-1.0",
+     "name": "city.ac",
+     "realWorldClass": "ac_unit",
+     "role": "ac",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "bracket",
+     "tris": 48,
+     "w": 0.84
+    },
+    "ambulance": {
+     "bbox": [
+      -2.8,
+      -1.17,
+      0.0,
+      2.81,
+      1.17,
+      3.1
+     ],
+     "colors": [
+      "#2a2d31",
+      "#4f6b80",
+      "#c62828",
+      "#f5f3ef"
+     ],
+     "length": 5.6,
+     "licence": "CC0-1.0",
+     "name": "city.ambulance",
+     "realWorldClass": "ambulance",
+     "role": "ambulance",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 428
+    },
+    "balcony": {
+     "bbox": [
+      -1.4,
+      -1.12,
+      -0.16,
+      1.4,
+      0.0,
+      1.02
+     ],
+     "colors": [
+      "#6b7178",
+      "#bfb7a9"
+     ],
+     "d": 1.1,
+     "licence": "CC0-1.0",
+     "name": "city.balcony",
+     "realWorldClass": "balcony",
+     "role": "balcony",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "cantilever",
+     "tris": 132,
+     "w": 2.8
+    },
+    "bench": {
+     "bbox": [
+      -0.9,
+      -0.25,
+      0.0,
+      0.9,
+      0.26,
+      0.9
+     ],
+     "colors": [
+      "#3d444d",
+      "#9b6a43"
+     ],
+     "licence": "CC0-1.0",
+     "name": "city.bench",
+     "realWorldClass": "bench",
+     "role": "bench",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 240
+    },
+    "bird": {
+     "bbox": [
+      -0.18,
+      -0.03,
+      0.0,
+      0.18,
+      0.03,
+      0.05
+     ],
+     "colors": [
+      "#3d444d"
+     ],
+     "licence": "CC0-1.0",
+     "name": "city.bird",
+     "realWorldClass": "bird",
+     "role": "bird",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "air",
+     "tris": 16
+    },
+    "car_a": {
+     "bbox": [
+      -2.05,
+      -0.85,
+      -0.0,
+      2.07,
+      0.85,
+      1.5
+     ],
+     "colors": [
+      "#2a2d31",
+      "#4f6b80",
+      "#d9dde1",
+      "#fff4d6"
+     ],
+     "length": 4.1,
+     "licence": "CC0-1.0",
+     "name": "city.car_a",
+     "realWorldClass": "car",
+     "role": "car_a",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 464
+    },
+    "car_b": {
+     "bbox": [
+      -1.7,
+      -0.85,
+      -0.0,
+      1.72,
+      0.85,
+      1.8
+     ],
+     "colors": [
+      "#2a2d31",
+      "#4f6b80",
+      "#b8423a",
+      "#fff4d6"
+     ],
+     "length": 3.4,
+     "licence": "CC0-1.0",
+     "name": "city.car_b",
+     "realWorldClass": "car",
+     "role": "car_b",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 452
+    },
+    "column": {
+     "bbox": [
+      -0.2,
+      -0.2,
+      0.0,
+      0.2,
+      0.2,
+      1.0
+     ],
+     "colors": [
+      "#c9c2b6"
+     ],
+     "fema_cls": 2,
+     "fema_key": "vertical_irregularity.soft_storey",
+     "gem": "IRVP:SOS",
+     "licence": "CC0-1.0",
+     "name": "city.column",
+     "p154": true,
+     "realWorldClass": "column",
+     "role": "column",
+     "scalable": "z",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 12
+    },
+    "coping": {
+     "bbox": [
+      -0.5,
+      -0.3,
+      0.0,
+      0.5,
+      0.0,
+      0.35
+     ],
+     "colors": [
+      "#bfb7a9"
+     ],
+     "licence": "CC0-1.0",
+     "name": "city.coping",
+     "realWorldClass": "roof_edge",
+     "role": "coping",
+     "scalable": "x",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 12
+    },
+    "debris_a": {
+     "bbox": [
+      -1.1,
+      -0.7,
+      0.0,
+      1.3,
+      0.8,
+      0.75
+     ],
+     "colors": [
+      "#7a5a44",
+      "#857c70",
+      "#9a9184"
+     ],
+     "licence": "CC0-1.0",
+     "name": "city.debris_a",
+     "realWorldClass": "rubble",
+     "role": "debris_a",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 36
+    },
+    "debris_b": {
+     "bbox": [
+      -0.9,
+      -0.7,
+      0.0,
+      0.7,
+      0.9,
+      0.9
+     ],
+     "colors": [
+      "#857c70",
+      "#a39a8a",
+      "#bfb7a9"
+     ],
+     "licence": "CC0-1.0",
+     "name": "city.debris_b",
+     "realWorldClass": "rubble",
+     "role": "debris_b",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 36
+    },
+    "door": {
+     "bbox": [
+      -0.85,
+      -0.85,
+      0.0,
+      0.85,
+      0.0,
+      2.55
+     ],
+     "colors": [
+      "#6b4f3a",
+      "#6b7178",
+      "#bfb7a9",
+      "#f1eee8"
+     ],
+     "h": 2.25,
+     "licence": "CC0-1.0",
+     "name": "city.door",
+     "realWorldClass": "door",
+     "role": "door",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "wall",
+     "tris": 48,
+     "w": 1.24
+    },
+    "goal": {
+     "bbox": [
+      -3.66,
+      -0.06,
+      0.0,
+      3.66,
+      1.6,
+      2.5
+     ],
+     "colors": [
+      "#d9dde1",
+      "#e9e7e1"
+     ],
+     "licence": "CC0-1.0",
+     "name": "city.goal",
+     "realWorldClass": "football_goal",
+     "role": "goal",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 48
+    },
+    "hosp_sign": {
+     "bbox": [
+      -1.6,
+      -0.24,
+      0.0,
+      1.6,
+      0.15,
+      4.2
+     ],
+     "colors": [
+      "#6b7178",
+      "#c62828",
+      "#f5f3ef"
+     ],
+     "h": 4.2,
+     "licence": "CC0-1.0",
+     "name": "city.hosp_sign",
+     "realWorldClass": "hospital_sign",
+     "role": "hosp_sign",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 156,
+     "w": 3.2
+    },
+    "lamp": {
+     "bbox": [
+      -0.2,
+      -1.4,
+      -0.0,
+      0.2,
+      0.2,
+      6.0
+     ],
+     "colors": [
+      "#3d444d",
+      "#ffe7a8"
+     ],
+     "licence": "CC0-1.0",
+     "light": true,
+     "name": "city.lamp",
+     "realWorldClass": "street_lamp",
+     "role": "lamp",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 188
+    },
+    "leg": {
+     "bbox": [
+      -0.09,
+      -0.09,
+      0.0,
+      0.09,
+      0.09,
+      1.0
+     ],
+     "colors": [
+      "#6b7178"
+     ],
+     "licence": "CC0-1.0",
+     "name": "city.leg",
+     "realWorldClass": "stand_leg",
+     "role": "leg",
+     "scalable": "z",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 12
+    },
+    "parapet": {
+     "bbox": [
+      -0.5,
+      -0.55,
+      0.0,
+      0.5,
+      0.05,
+      1.45
+     ],
+     "colors": [
+      "#a39a8a",
+      "#b3a998"
+     ],
+     "fema_cls": 3,
+     "fema_key": "falling_hazard.parapet_signage",
+     "gem": "~NSTR:parapet",
+     "licence": "CC0-1.0",
+     "name": "city.parapet",
+     "p154": true,
+     "realWorldClass": "parapet",
+     "role": "parapet",
+     "scalable": "x",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 24
+    },
+    "person": {
+     "bbox": [
+      -0.198,
+      -0.198,
+      0.0,
+      0.198,
+      0.198,
+      1.718
+     ],
+     "colors": [
+      "#3d444d",
+      "#5b7fa6",
+      "#c99a78"
+     ],
+     "licence": "CC0-1.0",
+     "name": "city.person",
+     "realWorldClass": "person",
+     "role": "person",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 152
+    },
+    "plant": {
+     "bbox": [
+      -2.1,
+      -2.1,
+      0.0,
+      2.1,
+      2.1,
+      3.05
+     ],
+     "colors": [
+      "#2f3438",
+      "#3f6f9e",
+      "#6b7178",
+      "#8a9096",
+      "#e9e7e1"
+     ],
+     "fema_cls": 0,
+     "fema_key": "roof_mass",
+     "gem": "~ROOF:heavy_equipment",
+     "h": 3.2,
+     "licence": "CC0-1.0",
+     "name": "city.plant",
+     "p154": false,
+     "realWorldClass": "roof_tank",
+     "role": "plant",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 908,
+     "w": 4.2
+    },
+    "pole": {
+     "bbox": [
+      -0.9,
+      -0.25,
+      0.0,
+      0.9,
+      0.25,
+      9.0
+     ],
+     "colors": [
+      "#6b6459",
+      "#8a9096",
+      "#8b8378"
+     ],
+     "licence": "CC0-1.0",
+     "name": "city.pole",
+     "realWorldClass": "utility_pole",
+     "role": "pole",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 68
+    },
+    "seam": {
+     "bbox": [
+      -0.5,
+      -0.5,
+      0.0,
+      0.5,
+      0.5,
+      1.0
+     ],
+     "colors": [
+      "#4a4f55"
+     ],
+     "fema_cls": 4,
+     "fema_key": "pounding.adjacent_height_difference",
+     "gem": "BP1|BP2+height_diff",
+     "licence": "CC0-1.0",
+     "name": "city.seam",
+     "p154": true,
+     "realWorldClass": "building_joint",
+     "role": "seam",
+     "scalable": "xyz",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "wall",
+     "tris": 12
+    },
+    "shop": {
+     "bbox": [
+      -1.5,
+      -1.2,
+      0.0,
+      1.5,
+      0.0,
+      3.05
+     ],
+     "colors": [
+      "#2f3a46",
+      "#3d444d",
+      "#4f6b80",
+      "#9aa1a8",
+      "#b5523b",
+      "#f1eee8"
+     ],
+     "h": 3.05,
+     "licence": "CC0-1.0",
+     "name": "city.shop",
+     "realWorldClass": "shopfront",
+     "role": "shop",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "wall",
+     "tris": 96,
+     "w": 3.0
+    },
+    "sign": {
+     "bbox": [
+      -2.6,
+      -0.27,
+      0.0,
+      2.6,
+      1.6,
+      3.4
+     ],
+     "colors": [
+      "#6b7178",
+      "#c2410c",
+      "#f2c14e"
+     ],
+     "fema_cls": 3,
+     "fema_key": "falling_hazard.parapet_signage",
+     "gem": "~NSTR:parapet",
+     "h": 3.4,
+     "licence": "CC0-1.0",
+     "name": "city.sign",
+     "p154": true,
+     "realWorldClass": "rooftop_sign",
+     "role": "sign",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 216,
+     "w": 5.2
+    },
+    "tree_a": {
+     "bbox": [
+      -2.582,
+      -2.594,
+      -0.0,
+      2.379,
+      2.444,
+      6.901
+     ],
+     "colors": [
+      "#5b8a4c",
+      "#6b4f3a",
+      "#6f9e5a",
+      "#7fae63"
+     ],
+     "licence": "CC0-1.0",
+     "name": "city.tree_a",
+     "realWorldClass": "tree",
+     "role": "tree_a",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "sway": true,
+     "tris": 148
+    },
+    "tree_b": {
+     "bbox": [
+      -1.382,
+      -1.564,
+      -0.0,
+      1.551,
+      1.416,
+      7.898
+     ],
+     "colors": [
+      "#6b4f3a",
+      "#8fb35d",
+      "#9fbf66"
+     ],
+     "licence": "CC0-1.0",
+     "name": "city.tree_b",
+     "realWorldClass": "tree",
+     "role": "tree_b",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "sway": true,
+     "tris": 128
+    },
+    "truck": {
+     "bbox": [
+      -3.2,
+      -1.17,
+      0.0,
+      3.21,
+      1.17,
+      3.1
+     ],
+     "colors": [
+      "#2a2d31",
+      "#2f6f9f",
+      "#4f6b80",
+      "#ecebe6"
+     ],
+     "length": 6.4,
+     "licence": "CC0-1.0",
+     "name": "city.truck",
+     "realWorldClass": "truck",
+     "role": "truck",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 428
+    },
+    "win": {
+     "bbox": [
+      -0.92,
+      -0.24,
+      0.76,
+      0.92,
+      0.0,
+      2.55
+     ],
+     "colors": [
+      "#4f6b80",
+      "#b9b1a4",
+      "#f1eee8"
+     ],
+     "h": 1.88,
+     "licence": "CC0-1.0",
+     "name": "city.win",
+     "realWorldClass": "window",
+     "role": "win",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "wall",
+     "tris": 36,
+     "w": 1.84
+    },
+    "win_added": {
+     "bbox": [
+      -0.75,
+      -0.2,
+      0.95,
+      0.75,
+      0.0,
+      2.2
+     ],
+     "colors": [
+      "#3d444d",
+      "#5d7486",
+      "#a7adb3"
+     ],
+     "h": 1.25,
+     "licence": "CC0-1.0",
+     "name": "city.win_added",
+     "realWorldClass": "window",
+     "role": "win_added",
+     "skin": "city",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "wall",
+     "tris": 120,
+     "w": 1.5
+    }
+   }
+  },
+  "grove": {
+   "file": "kit-grove.glb",
+   "parts": {
+    "ac": {
+     "bbox": [
+      -0.32,
+      -0.38,
+      -0.06,
+      0.32,
+      0.0,
+      0.5
+     ],
+     "colors": [
+      "#5aa05f",
+      "#6e4a2f"
+     ],
+     "h": 0.5,
+     "licence": "CC0-1.0",
+     "name": "grove.ac",
+     "realWorldClass": "flower_box",
+     "role": "ac",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "bracket",
+     "tris": 24,
+     "w": 0.64
+    },
+    "animal": {
+     "bbox": [
+      -0.621,
+      -0.399,
+      -0.0,
+      0.76,
+      0.367,
+      0.979
+     ],
+     "colors": [
+      "#3a2a1c",
+      "#f4efe6"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.sheep",
+     "realWorldClass": "sheep",
+     "role": "animal",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 180
+    },
+    "balcony": {
+     "bbox": [
+      -1.4,
+      -1.12,
+      -0.9,
+      1.4,
+      0.0,
+      0.98
+     ],
+     "colors": [
+      "#6e4a2f",
+      "#c79a6b"
+     ],
+     "d": 1.1,
+     "licence": "CC0-1.0",
+     "name": "grove.balcony",
+     "realWorldClass": "balcony",
+     "role": "balcony",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "cantilever",
+     "tris": 120,
+     "w": 2.8
+    },
+    "bench": {
+     "bbox": [
+      -0.9,
+      -0.25,
+      0.0,
+      0.9,
+      0.25,
+      0.5
+     ],
+     "colors": [
+      "#6e4a2f",
+      "#c79a6b"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.bench",
+     "realWorldClass": "bench",
+     "role": "bench",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 324
+    },
+    "bird": {
+     "bbox": [
+      -0.18,
+      -0.03,
+      0.0,
+      0.18,
+      0.03,
+      0.05
+     ],
+     "colors": [
+      "#6e4a2f"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.bird",
+     "realWorldClass": "bird",
+     "role": "bird",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "air",
+     "tris": 16
+    },
+    "car_a": {
+     "bbox": [
+      -1.4,
+      -0.92,
+      0.0,
+      2.4,
+      0.92,
+      1.2
+     ],
+     "colors": [
+      "#6e4a2f",
+      "#c79a6b"
+     ],
+     "length": 2.8,
+     "licence": "CC0-1.0",
+     "name": "grove.car_a",
+     "realWorldClass": "hand_cart",
+     "role": "car_a",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 296
+    },
+    "column": {
+     "bbox": [
+      -0.2,
+      -0.2,
+      0.0,
+      0.2,
+      0.2,
+      1.0
+     ],
+     "colors": [
+      "#7a4f31"
+     ],
+     "fema_cls": 2,
+     "fema_key": "vertical_irregularity.soft_storey",
+     "gem": "IRVP:SOS",
+     "licence": "CC0-1.0",
+     "name": "grove.column",
+     "p154": true,
+     "realWorldClass": "stilt",
+     "role": "column",
+     "scalable": "z",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 28
+    },
+    "coping": {
+     "bbox": [
+      -0.5,
+      -0.3,
+      0.0,
+      0.5,
+      0.0,
+      0.3
+     ],
+     "colors": [
+      "#6e4a2f"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.coping",
+     "realWorldClass": "roof_edge",
+     "role": "coping",
+     "scalable": "x",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 12
+    },
+    "debris_a": {
+     "bbox": [
+      -1.0,
+      -0.8,
+      -0.05,
+      1.0,
+      0.763,
+      0.619
+     ],
+     "colors": [
+      "#6e4a2f",
+      "#a9a39a",
+      "#c79a6b"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.debris_a",
+     "realWorldClass": "rubble",
+     "role": "debris_a",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 44
+    },
+    "debris_b": {
+     "bbox": [
+      -0.9,
+      -0.763,
+      -0.129,
+      0.829,
+      0.582,
+      0.72
+     ],
+     "colors": [
+      "#4c8f57",
+      "#a9a39a",
+      "#c79a6b"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.debris_b",
+     "realWorldClass": "rubble",
+     "role": "debris_b",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 52
+    },
+    "door": {
+     "bbox": [
+      -0.9,
+      -0.9,
+      0.0,
+      0.9,
+      0.0,
+      2.5
+     ],
+     "colors": [
+      "#4c8f57",
+      "#6e4a2f",
+      "#9b6a43",
+      "#ffd88a"
+     ],
+     "h": 2.3,
+     "licence": "CC0-1.0",
+     "name": "grove.door",
+     "realWorldClass": "door",
+     "role": "door",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "wall",
+     "tris": 48,
+     "w": 1.3
+    },
+    "goal": {
+     "bbox": [
+      -0.75,
+      -0.75,
+      -0.0,
+      0.75,
+      0.75,
+      1.2
+     ],
+     "colors": [
+      "#e3c48c"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.goal",
+     "realWorldClass": "hay_bale",
+     "role": "goal",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 140
+    },
+    "hosp_sign": {
+     "bbox": [
+      -1.6,
+      -0.482,
+      0.0,
+      1.6,
+      0.18,
+      4.2
+     ],
+     "colors": [
+      "#6e4a2f",
+      "#c2412d",
+      "#fff3df"
+     ],
+     "h": 4.2,
+     "licence": "CC0-1.0",
+     "name": "grove.hosp_sign",
+     "realWorldClass": "healer_sign",
+     "role": "hosp_sign",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 184,
+     "w": 3.2
+    },
+    "lamp": {
+     "bbox": [
+      -0.2,
+      -0.8,
+      0.0,
+      0.2,
+      0.08,
+      3.0
+     ],
+     "colors": [
+      "#6e4a2f",
+      "#ffcf6b"
+     ],
+     "licence": "CC0-1.0",
+     "light": true,
+     "name": "grove.lamp",
+     "realWorldClass": "lantern_post",
+     "role": "lamp",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 148
+    },
+    "leg": {
+     "bbox": [
+      -0.1,
+      -0.1,
+      0.0,
+      0.1,
+      0.1,
+      1.0
+     ],
+     "colors": [
+      "#6e4a2f"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.leg",
+     "realWorldClass": "stand_leg",
+     "role": "leg",
+     "scalable": "z",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 12
+    },
+    "mushcap": {
+     "bbox": [
+      -0.508,
+      -0.545,
+      0.026,
+      0.512,
+      0.463,
+      0.933
+     ],
+     "colors": [
+      "#d9483b",
+      "#fff3df"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.mushcap",
+     "realWorldClass": "mushroom_roof",
+     "role": "mushcap",
+     "scalable": "xyz",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 220
+    },
+    "parapet": {
+     "bbox": [
+      -0.5,
+      -0.5,
+      0.0,
+      0.5,
+      0.05,
+      1.4
+     ],
+     "colors": [
+      "#8f887d",
+      "#a9a39a"
+     ],
+     "fema_cls": 3,
+     "fema_key": "falling_hazard.parapet_signage",
+     "gem": "~NSTR:parapet",
+     "licence": "CC0-1.0",
+     "name": "grove.parapet",
+     "p154": true,
+     "realWorldClass": "parapet",
+     "role": "parapet",
+     "scalable": "x",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 24
+    },
+    "person": {
+     "bbox": [
+      -0.295,
+      -0.295,
+      0.0,
+      0.295,
+      0.295,
+      1.62
+     ],
+     "colors": [
+      "#6a3fb5",
+      "#7a4f31",
+      "#e2b48c"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.person",
+     "realWorldClass": "villager",
+     "role": "person",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 140
+    },
+    "plant": {
+     "bbox": [
+      -2.1,
+      -2.1,
+      0.0,
+      2.1,
+      2.1,
+      3.0
+     ],
+     "colors": [
+      "#a8721a",
+      "#c79a6b",
+      "#d1b48c",
+      "#e0a526"
+     ],
+     "fema_cls": 0,
+     "fema_key": "roof_mass",
+     "gem": "~ROOF:heavy_equipment",
+     "h": 3.0,
+     "licence": "CC0-1.0",
+     "name": "grove.plant",
+     "p154": false,
+     "realWorldClass": "honey_pot",
+     "role": "plant",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 424,
+     "w": 4.2
+    },
+    "roofcap": {
+     "bbox": [
+      -0.503,
+      -0.462,
+      -0.038,
+      0.459,
+      0.545,
+      0.973
+     ],
+     "colors": [
+      "#5aa05f"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.roofcap",
+     "realWorldClass": "thatch_roof",
+     "role": "roofcap",
+     "scalable": "xyz",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 80
+    },
+    "seam": {
+     "bbox": [
+      -0.5,
+      -0.5,
+      0.0,
+      0.5,
+      0.5,
+      1.0
+     ],
+     "colors": [
+      "#4a3322"
+     ],
+     "fema_cls": 4,
+     "fema_key": "pounding.adjacent_height_difference",
+     "gem": "BP1|BP2+height_diff",
+     "licence": "CC0-1.0",
+     "name": "grove.seam",
+     "p154": true,
+     "realWorldClass": "building_joint",
+     "role": "seam",
+     "scalable": "xyz",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "wall",
+     "tris": 12
+    },
+    "shop": {
+     "bbox": [
+      -1.5,
+      -1.2,
+      0.0,
+      1.5,
+      0.0,
+      2.95
+     ],
+     "colors": [
+      "#6e4a2f",
+      "#8a5a3a",
+      "#b0306a",
+      "#c79a6b",
+      "#fff3df"
+     ],
+     "h": 2.95,
+     "licence": "CC0-1.0",
+     "name": "grove.shop",
+     "realWorldClass": "shopfront",
+     "role": "shop",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "wall",
+     "tris": 84,
+     "w": 3.0
+    },
+    "sign": {
+     "bbox": [
+      -2.6,
+      -0.14,
+      0.0,
+      2.6,
+      0.15,
+      3.6
+     ],
+     "colors": [
+      "#6e4a2f",
+      "#b0306a",
+      "#fff3df"
+     ],
+     "fema_cls": 3,
+     "fema_key": "falling_hazard.parapet_signage",
+     "gem": "~NSTR:parapet",
+     "h": 3.6,
+     "licence": "CC0-1.0",
+     "name": "grove.sign",
+     "p154": true,
+     "realWorldClass": "banner",
+     "role": "sign",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "roof",
+     "tris": 176,
+     "w": 5.2
+    },
+    "tree_a": {
+     "bbox": [
+      -2.891,
+      -2.87,
+      -0.0,
+      2.98,
+      3.087,
+      8.119
+     ],
+     "colors": [
+      "#4c8f57",
+      "#5aa05f",
+      "#6e4a2f",
+      "#6fb26a"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.tree_a",
+     "realWorldClass": "tree",
+     "role": "tree_a",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "sway": true,
+     "tris": 148
+    },
+    "tree_b": {
+     "bbox": [
+      -1.712,
+      -1.8,
+      0.0,
+      1.712,
+      1.8,
+      6.6
+     ],
+     "colors": [
+      "#4c8f57",
+      "#5aa05f",
+      "#6e4a2f"
+     ],
+     "licence": "CC0-1.0",
+     "name": "grove.tree_b",
+     "realWorldClass": "tree",
+     "role": "tree_b",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "sway": true,
+     "tris": 100
+    },
+    "truck": {
+     "bbox": [
+      -2.3,
+      -0.92,
+      0.0,
+      3.3,
+      0.92,
+      2.024
+     ],
+     "colors": [
+      "#6e4a2f",
+      "#9b6a43",
+      "#fff3df"
+     ],
+     "length": 4.6,
+     "licence": "CC0-1.0",
+     "name": "grove.truck",
+     "realWorldClass": "supply_wagon",
+     "role": "truck",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "ground",
+     "tris": 316
+    },
+    "win": {
+     "bbox": [
+      -1.0,
+      -0.15,
+      0.9,
+      1.0,
+      0.0,
+      2.3
+     ],
+     "colors": [
+      "#4c8f57",
+      "#6e4a2f",
+      "#ffd88a"
+     ],
+     "h": 1.52,
+     "licence": "CC0-1.0",
+     "name": "grove.win",
+     "realWorldClass": "window",
+     "role": "win",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "wall",
+     "tris": 48,
+     "w": 2.0
+    },
+    "win_added": {
+     "bbox": [
+      -0.55,
+      -0.14,
+      1.0,
+      0.55,
+      0.0,
+      2.0
+     ],
+     "colors": [
+      "#6e4a2f",
+      "#e3c48c",
+      "#ffd88a"
+     ],
+     "h": 1.0,
+     "licence": "CC0-1.0",
+     "name": "grove.win_added",
+     "realWorldClass": "window",
+     "role": "win_added",
+     "skin": "grove",
+     "source": "tools/assets/build_kit.py (procedural, original to this repo)",
+     "support": "wall",
+     "tris": 72,
+     "w": 1.1
+    }
+   }
+  }
+ },
+ "units": "m"
+}
