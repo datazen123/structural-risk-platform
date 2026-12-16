@@ -31,8 +31,17 @@ at higher risk, and why." Built on `feature/brace-quake-reveal` (worktree off
 - At 360 px, a header that also counted closed streets truncated; the map's
   red × already shows them.
 
+**HD (brace-hd 0.2.0, `feature/brace-hd-reveal-adaptive`, second merge):**
+the same reveal in 3D (shared model and deck; heat tint, rings, silhouettes
+over rubble, 3D-anchored callouts) and the adaptive Spot rounds wired through
+`spotRoundConfig()` → `game.roundConfig()` + `adapt.js` (tutorial with a ring
+and a 3D sparkle). The headless SwiftShader renders ~3–10 fps, so a 1.2 s hint
+could vanish within two frames; the ring now also waits for 10 drawn frames.
+
 **Next:** a real phone playtest of the reveal; the sim has no "damaged" state,
-so the reveal has none either.
+so the reveal has none either. HD's Route and Triage panels still use the
+v0.2 wording (the MVP's animated route example and supply icons are not
+ported yet).
 
 ---
 
