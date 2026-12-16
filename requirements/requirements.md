@@ -433,3 +433,37 @@ against. A few entries reference discussions that were resolved by research —
 > build session. "Brace" is a working name only: it collides with the CDC's
 > BRACE framework and an existing "Learn to Brace" app (R-P028-10 open). The
 > display title "Brace: Before the Quake" lives in `apps/brace/src/config.js`.
+
+## P029 — 2026-12-16 — A high-fidelity version and a world-coherence quality gate
+
+> Um, so when you, for Rubble Run, for Rubble Run, and Rubble Runs, uh, counterpart, the, the, the injury and death preventing game. Uh, you need to find, like, historically viral, historically legendary games that could fit, um, that could fit the research, that benefits these, uh, integrated disaster risk management, um, systems, and also... Oh, my God. Also, let's see. Also, the playability, like, it's very marketable. It catches people's attention and it's a very, people really want to play. It needs to also be... This is where I'm gonna allow the game size to be a little bigger, and perhaps we put the game on the App Store or we make it really good. Like, um, maybe... Uh, we make it really responsive and really, really good looking. Um, but still minimum, right? We, we, um, the minimally playable one might be a little too 8 bit. So I want to have maybe two versions to kind of look at. The rubble run is pretty basic. It looks like, um, almost like PlayStation 1 or below. The Rubble Run 3D version, but maybe if we can get one that looks, I don't know, almost as good as, like, Nintendo Switch 2, something really, really, um... The style has to be pretty good, right? So you might have to, um, uh, I might have to take some iterations on designing this. Um, we might have to make some, there's some 3D modeling inside of that blender. And then there's, there's a library that I heard of, and we need, we need to be looking out for the latest, um, effective ways to work with machine learning, effective ways to work with, uh, artificial intelligence. So, I heard there was a, there's an equivalent of blender that is made for, they're working with large language models that's made for working with artificial intelligence. There's like a YouTube video of that. So there's probably gonna be something on KidHout. There's probably gonna be something published on X and or some, like, periodic or published publication. And so, if we can leverage maybe that, you rapidly find something that looks really good. And then, um, something something that I learned from a AAAA studio interview. is we need to have a quality checker that makes sure that... Everything in there, everything in the 3D world that we create, is it makes sense. It makes really good sense. And if anything is incongruous or way too, like way too fantastical, then, basically, that's somebody getting fired, and that's something that's unacceptable to the quality of a true play studio, right? So, yes, I am adding that as one of the requirements, or one of the components, to our self-improving, self-optimizing loop. So go ahead and just run with that for now. and then let me see what you make as a as a prototype. I And then show me, rate for me and show me how it's meeting our specific guardian at our Pacific Guardian requirements and show me how it's, how it is a game for good.
+
+- R-P029-1 Research historically viral or legendary games whose mechanics fit
+  the research and benefit integrated disaster-risk-management (IDRM) systems,
+  for both Rubble Run and its preventative counterpart.
+- R-P029-2 Playability and marketability: the game must catch attention and be
+  something people want to play.
+- R-P029-3 A larger game size is allowed for a higher tier, possibly for the
+  App Store; it must be very responsive and very good looking, but still a
+  minimum (prototype) scope.
+- R-P029-4 Two versions to compare: the existing minimal one (too "8-bit",
+  PlayStation-1-class) and a high-fidelity one aiming for a
+  Nintendo-Switch-2-class stylised look. Expect design iterations.
+- R-P029-5 Use 3D modelling in Blender where useful.
+- R-P029-6 Track the latest effective AI/ML ways to create 3D content,
+  including the "Blender for LLMs" tool the owner saw (likely on GitHub, X or
+  in a publication), and use it if it helps reach a good look quickly.
+- R-P029-7 A world-coherence quality checker: everything in the 3D world must
+  make sense; anything incongruous or too fantastical is unacceptable at a
+  true studio standard. It becomes a component of the self-improving,
+  self-optimising development loop (a release gate).
+- R-P029-8 Ship a prototype for the owner to see.
+- R-P029-9 Rate the prototype and show how it meets the "Pacific Guardian"
+  requirements and how it is a game for good. *Pacific Guardian is still not
+  defined in this repo (see R-P026-3); the rating is made against this
+  repo's own constraints and P028 requirements until it is.*
+
+> Note, 2026-12-16: R-P029-1 and -6 are answered in
+> `research/R-brace-01-preventative-game.md` and
+> `research/R-brace-02-viral-ai3d-qa.md`. R-P029-3..5, -7 and -8 are built in
+> `apps/brace-hd/`, `tools/assets/` and `tools/worldlint/` (S19, ADR-011).
