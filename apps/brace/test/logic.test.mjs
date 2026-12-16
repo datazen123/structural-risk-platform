@@ -366,3 +366,10 @@ test('level-5 round is the full hunt: every type, every remaining feature', () =
   const d = generate(42), p = planRound(d, cfg, new Set(), 1);
   assert.equal(p.targets.length, d.features.length);
 });
+
+test('roundConfig(): the HD seam gets all types without rounds, and only the open ones in a round', () => {
+  const s = tutorialSeed(12345), g = new Game(s), sk = newSkill();
+  assert.deepEqual(g.roundConfig().classes, [0, 1, 2, 3, 4]);
+  g.apply([EV.ROUND, 0, ...roundBytes(nextRoundConfig(sk, roundSeed(s, 0)), sk)]);
+  assert.deepEqual(g.roundConfig(), { classes: [2], news: [2], level: 1 });
+});

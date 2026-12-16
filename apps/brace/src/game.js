@@ -181,6 +181,14 @@ export class Game {
       extra: L.filter((l) => l.result === 'hit' && !tset.has(l.fid)).map((l) => ({ cls: l.cls, at: l.t - R.t0 })),
       wrong: L.filter((l) => l.result === 'wrong' || l.result === 'none').map((l) => ({ cls: l.cls, at: l.t - R.t0 })) };
   }
+  /** What the current (or last) Spot round asks for, in the shape the HD
+   *  client's seam expects (apps/brace-hd/src/main.js spotRoundConfig): the
+   *  risk-type ids the player may label and those new this round. Without
+   *  rounds (the open v0.1 hunt) every type is asked at once. */
+  roundConfig() {
+    if (!this.round) return { classes: [0, 1, 2, 3, 4], news: [] };
+    return { classes: listOf(this.round.cfg.cats).sort((a, b) => a - b), news: listOf(this.round.cfg.news), level: this.round.cfg.level };
+  }
   /** Progress inside the current round. */
   roundStats() {
     const R = this.round;
