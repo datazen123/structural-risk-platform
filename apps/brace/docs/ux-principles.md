@@ -13,10 +13,10 @@ building, or as a diagram. Words only label what is drawn.
 
 | Limit | Check |
 |---|---|
-| No overlay text block over **25 words**. A text block is a leaf block element (`p`, `li`, a card line, a table cell) inside the panel, result sheets, the reveal deck, coach line or toast. | `wordCheck()` in `apps/brace/test/browser.test.mjs`, run on every stage's overlays. |
+| No overlay text block over **25 words**. A text block is an element's own text plus its inline children (a `p`, a card line, a table cell, a chip), inside the panel, tool strip, result sheets, the reveal deck, coach line or toast; chips and other non-inline children count as their own blocks. | `wordCheck()` in `apps/brace/test/browser.test.mjs`, run on every stage's overlays. |
 | Reveal cards: at most **8 words** of free text per card, besides labels (building id, feature names, numbers). | Same test, on `.rcard .say`. |
 | Every outcome is visible on the map: each failed building has an on-map marker, each braced building that held has one, each closed street has a red ×. | `__brace.markers()` (rendered-state manifest) is compared with the sim's outcome in the browser test. |
-| Nothing covers the map when the outcome is revealed. The deck uses at most 40% of the screen height. | Browser test: the deck's top edge is below 55% of the viewport; every failed marker is above it. |
+| Nothing covers the map when the outcome is revealed. The deck uses at most 45% of the screen height. | Browser test: the deck's top edge is below 55% of the viewport; every failed marker is above it. |
 | Don't print a zero ("0 streets are closed"). If there is nothing to show, show nothing. | Reviewed in screenshots; the reveal header omits zero counts. |
 
 **Whitelist.** Honesty text may run longer because its wording is load-bearing

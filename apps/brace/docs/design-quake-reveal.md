@@ -20,8 +20,15 @@ higher risk, or *why*. The owner: show it, don't say it.
    get a green shield pin. Closed streets get the red × they already had. No
    text count of zeros.
 3. **Header chip** (one line, in the top bar): `✕ 2 failed · ⛨ 3 held`.
-4. **Reveal deck** (bottom, ≤ 40% of the screen): one card per failed
-   building, worst risk first, then one "braced and held" card.
+   Zero counts are left out; closed streets are only shown on the map (an
+   early version also counted them, which truncated the chip at 360 px).
+4. **Reveal deck** (bottom, ≤ 45% of the screen). Card 1 is the overview:
+   every building as a small square in its true risk band (High, Moderate,
+   Low), red ✕ if it failed, green ⛨ if it was braced and held, with a count
+   per band (`✕ 1/2`) and one line such as "1 of 4 failures was high risk".
+   This is "high risk → failed" at a glance, with the whole district on the
+   map above it. Then one card per failed building, worst risk first, then
+   one "braced and held" card.
    A failed card shows:
    - `✕ Building 14` and a tag `Failed` (or `Braced · failed`);
    - the risk features it actually had, as the Spot buttons' icons, each
@@ -45,7 +52,7 @@ invented in the client (the reveal reads only sim outputs).
 `revealModel(game)` is a pure function of the district, the found set, the
 braced set and `hazardOutcome`; it never touches the clock or the skin.
 Viewing a card is logged once per card as `REVEAL` (kind 14, payload: building
-id, 255 for the held card), a no-op for the sim, so replays stay bit-exact and
+id, 254 for the overview, 255 for the held card), a no-op for the sim, so replays stay bit-exact and
 the log says which explanations a player looked at (telemetry VER 2,
 additive; VER 0/1 logs still decode).
 
@@ -59,3 +66,15 @@ additive; VER 0/1 logs still decode).
 | Route | 25-word instruction | animated example path (meeting point → corners → open space) + 6-word line |
 | Triage | 25-word lead | hospital with ⚡✕ 💧✕ icons; need icons on each patient group and destination |
 | End screens | paragraphs | icon rows and short lines |
+
+## Review rounds (screenshots at 390×844 and 360×800, deviceScaleFactor 1)
+
+1. First build opened straight on the first failed building, very close:
+   no "which buildings" overview. Added the overview card and a whole-
+   district camera; widened the card framing (R ≥ 44 m) so neighbours show.
+2. Overview camera was rotated 30° and small; it now squares to the nearest
+   90° and steepens (pitch 1.0) to fill the phone. The header chip truncated
+   at 360 px ("6 …"): closed streets left the chip. A score-stage toast hung
+   over the Before/After toggle: cleared when the reveal starts. Failure
+   pins sat under feature callouts: raised 12 m above the roof line.
+   "1 of 4 failures were" → "was". Missed features are dimmed on the held card.

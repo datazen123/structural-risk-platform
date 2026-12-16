@@ -4,6 +4,34 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-16
+Owner playtest P031: the post-quake paragraph modal covered the map and did
+not show which buildings were at higher risk, or why.
+### Added
+- In-world quake reveal: short shake (none under reduced motion), buildings
+  tinted by true pre-quake risk with heat rings, failed buildings as rubble
+  under a red dashed silhouette with a ✕ pin, braced-and-held buildings with
+  a shield, closed streets with the red ×. One-line header chip, no zeros.
+- Reveal deck (`src/deck.js`, shared with HD): overview card (every building
+  in its risk band and its outcome), one card per failed building (feature
+  icons with ✓/?, stacked risk bar, ≤ 8 words), braced-and-held card. Cards
+  move the camera and pulse each risk feature at its 3D position. Swipe,
+  buttons, arrow keys, map taps; Before/After compare; Skip / Plan the routes.
+- Pure `src/reveal.js` (`revealModel`, `cardLine`); `REVEAL` telemetry event
+  (kind 14, log version 2; older logs decode); `views` in the summary.
+- UX rule "Show, don't tell" (`docs/ux-principles.md`) with automated checks:
+  25-word limit per overlay text block, 8 words per card, on-map marker per
+  outcome via `__brace.markers()`.
+- Screenshots for the reveal and panels in `test/shots.mjs` (390x844, 360x800).
+### Changed
+- Score: the selected building and the change event are stacked risk bars;
+  "How it's scored" is a weight diagram with a worked example.
+- Route: the instruction is an animated example path plus one short line.
+- Triage: lost power/water, patient needs and destination supplies are icons;
+  lost groups are chips. End-screen paragraphs shortened.
+### Removed
+- The post-quake paragraph sheet.
+
 ## [0.2.0] — 2026-12-16 (merge `dadf253`)
 Owner playtest P030: v0.1.0's Spot felt like 5/5 difficulty.
 ### Added

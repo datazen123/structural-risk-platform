@@ -27,9 +27,9 @@ python3 scripts/bundle-brace.py                  # -> dist-brace-single/index.ht
 
 `?seed=N` pins the first district (tests, shared challenges).
 
-Measured 2026-12-16 at v0.2.0 (`dadf253`): single-file bundle 52.4 KB gz
-(165.6 KB raw); deployed first visit (the service-worker shell, icons included)
-79.3 KB gz. C1 budget is 200 KB. (v0.1.0: 42.0 and 67.1 KB gz.)
+Measured 2026-12-16 at v0.3.0: single-file bundle 64.2 KB gz (199.6 KB raw);
+deployed first visit (the service-worker shell, icons included) 92.3 KB gz.
+C1 budget is 200 KB. (v0.2.0: 52.4 and 79.3 KB gz; v0.1.0: 42.0 and 67.1.)
 
 ## Design
 
@@ -48,6 +48,28 @@ parapets a falling hazard). Heavy rooftop mass is not a P-154 item and its
 evidence is weaker, so it weighs least (6). Everything else is a game number and
 is labelled as such on screen. A screening can only suggest a closer look; the
 game never says a building is safe.
+
+### The quake reveal and "show, don't tell" (v0.3.0)
+
+Design: [`docs/design-quake-reveal.md`](docs/design-quake-reveal.md). Standing
+UX rule with measurable limits: [`docs/ux-principles.md`](docs/ux-principles.md).
+
+- After the quake the map stays visible. Buildings are tinted by their true
+  pre-quake risk with heat rings; failed ones are rubble under a red dashed
+  silhouette and a ✕ pin; braced ones that held get a shield. Header chip:
+  `✕ 2 failed · ⛨ 3 held` (no zeros).
+- A bottom card deck: an overview (every building in its risk band, and what
+  happened to it), one card per failed building (its risk features as the
+  Spot icons with ✓ spotted / ? missed, a stacked risk bar, one ≤ 8-word
+  line), then the braced buildings that held. Each card flies the camera to
+  the building and pulses its features at their 3D positions. Swipe, ‹ ›,
+  arrow keys, or tap a building on the map. Before/After compares the map
+  you knew with the true risk. Skip, or "Plan the routes →" once all are seen.
+- Score, Route and Triage explanations became bars, a weight diagram, an
+  animated example path and supply icons.
+- Browser tests fail any overlay text block over 25 words (About and
+  `.honest` excepted) and check that every failed building, held brace and
+  closed street has an on-map marker (`__brace.markers()`).
 
 ### Onboarding and adaptive difficulty (v0.2.0)
 
@@ -81,6 +103,8 @@ Full design, maths, tuning table and sources: [`docs/design-onboarding-dda.md`](
 | `src/tele.js` | yes | Binary event log, base64, COCO-style export |
 | `src/adapt.js` | yes | Skill model, round configs, round planner, tutorial seed, camera framing |
 | `src/game.js` | yes | The state machine; `apply(event)` and `replay(bytes)` |
+| `src/reveal.js` | yes | Quake reveal model from sim outputs: overview bands, failed and held cards, card lines |
+| `src/deck.js` | DOM | Reveal deck, stacked risk bar, weight diagram, supply icons (shared with HD; injects its CSS) |
 | `src/skins.js` | yes | City and Grove skins |
 | `src/view.js` | DOM | Canvas 2D renderer |
 | `src/main.js` | DOM | Input, UI, loop |
@@ -175,11 +199,13 @@ event   kind:u8 t:u16le(deciseconds) payload:u8*
  11 ROUND     cfg(11) skill(15)                            round config + skill snapshot it came from
  12 HINT      fid why                                      0 flash for a new type, 1 idle, 2 wrong taps
  13 END_ROUND why                                          1 timeout, 2 player
+ 14 REVEAL    bid                                          quake-reveal card viewed (254 overview, 255 held); no state change
 ```
 
 Labels and COCO annotations carry `hinted: true` when the game showed that
 feature first; weight those lower as training signal. v0 logs still decode.
 
+Log version 2 (v0.3.0) adds REVEAL; version 0 and 1 logs still decode.
 A full session is about 200–400 bytes (C1 allows 8 KB). `replay(bytes)`
 rebuilds the game; a unit test replays 24 whole sessions bit-exactly. The
 skin is recorded in the header as metadata only.
