@@ -203,6 +203,33 @@ html,body{background:#9fb6c9}
 .chgk{display:flex;align-items:center;gap:4px}
 .exrow{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
 .sheet p.fine2{font-size:13px;margin:6px 0 4px}
+/* adaptive Spot rounds (v0.2.0 onboarding, shared adapt.js) */
+#stagetxt .nm{display:flex;align-items:center;gap:8px}
+.pips{display:inline-flex;gap:3px;vertical-align:middle}
+.pips i{width:7px;height:7px;border-radius:50%;background:var(--line);display:block}
+.pips i.on{background:var(--accent)}
+#locks{margin:8px 2px 0;font-size:12px;color:var(--ink3);display:flex;gap:6px;align-items:center;justify-content:center}
+#toolrow.one .tool{flex-direction:row;gap:10px;font-size:15px;min-height:54px}
+#coach{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 62px);transform:translateX(-50%);z-index:3;
+  width:max-content;max-width:calc(100% - 24px);background:var(--panel);color:var(--ink);border-radius:14px;
+  padding:8px 12px;font-size:14px;font-weight:650;box-shadow:var(--shadow);pointer-events:none;
+  display:flex;gap:8px;align-items:center;line-height:1.3}
+#coach .new{flex:none;background:var(--accent);color:var(--accent-ink);border-radius:999px;padding:2px 8px;
+  font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+#flash{position:absolute;width:0;height:0;pointer-events:none;z-index:3}
+#flash i{position:absolute;left:-30px;top:-30px;width:60px;height:60px;border-radius:50%;
+  border:4px solid var(--c,var(--accent));box-shadow:0 0 0 3px #fff,0 0 18px 6px color-mix(in srgb,var(--c,var(--accent)) 55%,transparent);
+  animation:flashring .6s ease-in-out infinite alternate}
+#flash span{position:absolute;left:0;top:-58px;transform:translateX(-50%);white-space:nowrap;background:var(--c,var(--accent));
+  color:#fff;font-size:12px;font-weight:750;padding:3px 9px;border-radius:999px;box-shadow:var(--shadow)}
+@keyframes flashring{from{transform:scale(.8);opacity:.75}to{transform:scale(1.15);opacity:1}}
+.burst{width:64px;height:64px;border-radius:50%;background:var(--good);color:#fff;font-size:36px;font-weight:800;
+  display:flex;align-items:center;justify-content:center;margin:0 auto 10px}
+.lvl,.lvlup{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink2);margin-bottom:10px}
+.lvlup{color:var(--accent);font-weight:700;font-size:15px}
+.lvl .pips i,.lvlup .pips i{width:10px;height:10px}
+.sheet .secs{font-variant-numeric:tabular-nums;margin:2px 0 8px}
+@media (prefers-reduced-motion:reduce){#flash i{animation:none}}
 </style>
 </head>
 <body>
@@ -213,13 +240,15 @@ html,body{background:#9fb6c9}
   <div id="live" class="sr" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <div id="top">
-    <div id="stagechip"><div id="stagenum">1</div><div id="stagetxt"><span id="stagename">Spot</span><span id="status">Pick a feature type below</span></div><span id="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span id="clock"></span><span id="prog"></span></div>
+    <div id="stagechip"><div id="stagenum">1</div><div id="stagetxt"><span class="nm"><span id="stagename">Spot</span><span id="lvl"></span></span><span id="status">Pick a feature type below</span></div><span id="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span id="clock"></span><span id="prog"></span></div>
     <button class="ibtn" id="sbtn" type="button" aria-label="Sound off" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg></button>
     <button class="ibtn" id="pbtn" type="button" aria-label="Pause" aria-pressed="false"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
     <button class="ibtn" id="mbtn" type="button" aria-label="Settings and about"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </div>
   <div id="toast" class="off" aria-hidden="true"></div>
   <div id="calls" class="calls" aria-hidden="true"></div>
+  <div id="coach" hidden aria-hidden="true"></div>
+  <div id="flash" hidden aria-hidden="true"><i></i><span>Like this</span></div>
 
   <div id="camctl" hidden>
     <button class="ibtn" id="rotl" type="button" aria-label="Rotate left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v5h5"/></svg></button>
@@ -231,6 +260,7 @@ html,body{background:#9fb6c9}
   <div id="tools" hidden>
     <div id="hintrow"><div id="hint"></div><button class="btn alt" id="finish" type="button">Finish</button></div>
     <div id="toolrow" role="group" aria-label="Feature type to label"></div>
+    <div id="locks" hidden></div>
   </div>
 
   <div id="panel" hidden></div>
@@ -242,7 +272,7 @@ html,body{background:#9fb6c9}
       <h1><span id="title">Brace: Before the Quake</span><span class="tierbadge">HD</span></h1>
       <p id="tagline"></p>
       <ol class="steps">
-        <li><span class="k">1</span><span><b>Spot</b> risky features on the buildings.</span></li>
+        <li><span class="k">1</span><span><b>Spot</b> risky features on the buildings. Starts easy: one kind at a time.</span></li>
         <li><span class="k">2</span><span><b>Score</b> the blocks and brace three buildings.</span></li>
         <li><span class="k">3</span><span><b>Route</b> everyone to open space after the <span class="hz">earthquake</span>.</span></li>
         <li><span class="k">4</span><span><b>Triage</b>: move patients and supplies in time.</span></li>
@@ -276,6 +306,9 @@ html,body{background:#9fb6c9}
       <div class="seg" id="sndseg" role="group" aria-label="Sound"></div>
       <h3>Hazard (next district)</h3>
       <div class="seg" id="hazseg" role="group" aria-label="Hazard"></div>
+      <h3>Training</h3>
+      <p id="skillinfo"></p>
+      <div class="row"><button class="btn alt" id="resetskill" type="button">Reset training</button><button class="btn alt" id="skipblock" type="button">Skip to the block</button></div>
       <h3>Your labels</h3>
       <p id="labelinfo">No labels yet.</p>
       <div class="row"><button class="btn alt" id="export" type="button">Copy labels JSON</button><button class="btn alt" id="aboutbtn2" type="button">About</button></div>

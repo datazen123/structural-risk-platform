@@ -73,21 +73,33 @@ async function playThrough(page, w, h) {
   await page.tap('#begin');
   assert.equal(await stage(page), 'spot');
   await minTarget(page, '#tools button, #top button, #camctl button');
-  const n = await page.evaluate(() => window.__brace.game().d.features.length);
-  let hits = 0;
-  for (let f = 0; f < n; f++) {
-    const [x, y] = await page.evaluate((f) => window.__brace.featureXY(f), f);
-    if (x < 8 || x > w - 60 || y < 80 || y > h - 170) continue;
-    const cls = await page.evaluate((f) => window.__brace.game().d.features[f].cls, f);
-    await page.tap('#tool' + cls);
-    await page.touchscreen.tap(x, y);
-    hits++;
+  // adaptive rounds (shared adapt.js through the spotRoundConfig() seam): the tutorial asks for one type
+  await page.waitForFunction(() => window.__brace.game().inRound);
+  const cfg0 = await page.evaluate(() => window.__brace.game().round.cfg);
+  assert.equal(cfg0.level, 1, 'a first-timer starts at level 1');
+  assert.equal(await page.$$eval('#toolrow button', (b) => b.length), 1, 'tutorial: one risk type');
+  assert.match(await page.textContent('#locks'), /4 more risk types unlock/);
+  await page.waitForFunction(() => window.__brace.flashes() >= 1, null, { timeout: 5000 });   // the 1.2 s 'Like this' flash was shown
+  assert.ok(await page.evaluate(() => window.__brace.game().round.hints.some((h) => h.why === 0)), 'hint logged');
+  for (let r = 0; r < 2; r++) {
+    await page.waitForFunction(() => window.__brace.game().inRound && window.__brace.settled());
+    const targets = await page.evaluate(() => window.__brace.game().round.targets);
+    for (const f of targets) {
+      const cls = await page.evaluate((f) => window.__brace.game().d.features[f].cls, f);
+      if (await page.getAttribute('#tool' + cls, 'aria-pressed') !== 'true') await page.tap('#tool' + cls);
+      const [x, y] = await page.evaluate((f) => window.__brace.featureXY(f), f);
+      await page.touchscreen.tap(x, y);
+    }
+    await page.waitForSelector('#result:not([hidden])');
+    assert.equal(await overflow(page), 0, 'overflow in spot');
+    if (r === 0) { assert.match(await page.textContent('#resultbox'), /Round 1 complete/); await page.tap('#resnext'); }
   }
-  assert.ok(hits >= 3, 'some features on screen at start');
   const s = await page.evaluate(() => window.__brace.game().spotStats());
   assert.ok(s.found >= 3, `found ${s.found}`);
-  assert.equal(await overflow(page), 0, 'overflow in spot');
-  if (await stage(page) === 'spot') await page.tap('#finish');
+  assert.ok(await page.evaluate(() => window.__brace.skill().intro) > 0, 'skill learned and kept');
+  // on to the block
+  if (await page.$('#toblock')) await page.tap('#toblock');
+  else { await page.tap('#result [id=resnext]'); if (await stage(page) === 'spot') { await page.tap('#mbtn'); await page.tap('#skipblock'); } }
   await page.tap('#resnext');
   assert.equal(await stage(page), 'score');
   await page.tap('#ack');
@@ -200,7 +212,7 @@ test('skin switch changes the look, not the game; sound is off by default', { sk
     await page.tap('[data-skin="grove"]');
     await page.waitForFunction(() => window.__braceHD.manifest().skin === 'grove');
     await page.tap('#settings [data-close]');
-    assert.match(await page.textContent('#toolrow'), /Honey pot/);
+    assert.match(await page.textContent('#toolrow'), /Stilt floor/);
     assert.equal(await page.evaluate(() => JSON.stringify(window.__brace.game().d)), before);
     assert.equal(await page.evaluate(() => window.__braceHD.manifest().items.some((it) => it.rwc === 'car')), false, 'no cars in the Grove');
     assert.deepEqual(errors, []);
@@ -221,7 +233,7 @@ test('single-file build: no network requests, no service worker, playable with s
     await page.goto('http://bundle.test/', { waitUntil: 'load' });
     await page.waitForFunction(() => window.__braceHD && window.__braceHD.ready(), null, { timeout: 90000 });
     await page.tap('#begin');
-    await page.tap('#finish'); await page.tap('#resnext');
+    await page.tap('#mbtn'); await page.tap('#skipblock'); await page.tap('#resnext');
     assert.equal(await stage(page), 'score');
     assert.deepEqual(requests.filter((u) => !u.startsWith('data:') && !u.startsWith('blob:')), [], 'bundle made network requests');
     assert.equal(await page.evaluate(() => navigator.serviceWorker?.controller ?? null), null);
