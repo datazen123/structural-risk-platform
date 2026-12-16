@@ -15,6 +15,7 @@ import { mulberry32 } from '../../game/src/rng.js';
 import { newSkill, nextRoundConfig, updateSkill, planRound, roundBytes, fromRoundBytes, tutorialSeed, roundSeed,
   loadSkill, saveSkill, firstTimerSeconds, listOf, INTRO_ORDER, LEVELS } from '../src/adapt.js';
 import { session } from './players.mjs';
+import { revealModel, cardLine, HELD_CARD, OVERVIEW_CARD } from '../src/reveal.js';
 
 const SEEDS = Array.from({ length: 60 }, (_, i) => (i * 2654435761) >>> 0);
 
@@ -167,6 +168,7 @@ function playRandom(seed, hazard = 'quake') {
   d.buildings.map((b) => b.id).filter((i) => d.buildings[i].use !== 'hospital').sort((a, b) => tr[b].score - tr[a].score).slice(0, 3)
     .forEach((b) => g.apply([EV.BRACE, t += 2, b]));
   g.apply([EV.QUAKE, t += 2]);
+  for (const c of revealModel(g).cards) g.apply([EV.REVEAL, t += 4, c.bid]);       // the player views every reveal card
   for (const h of d.hoods) {
     const sp = h.id % 2, nodes = shortest(d, g.outcome.blocked, h.node, d.spaces[sp].entry);
     if (nodes) g.apply([EV.ROUTE, t += 9, h.id, sp, nodes.length, ...nodes]);
@@ -372,4 +374,81 @@ test('roundConfig(): the HD seam gets all types without rounds, and only the ope
   assert.deepEqual(g.roundConfig().classes, [0, 1, 2, 3, 4]);
   g.apply([EV.ROUND, 0, ...roundBytes(nextRoundConfig(sk, roundSeed(s, 0)), sk)]);
   assert.deepEqual(g.roundConfig(), { classes: [2], news: [2], level: 1 });
+});
+
+// ---------------------------------------------------------------- v0.3.0: quake reveal (P031)
+const words = (s) => s.trim().split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w)).length;
+function toQuake(seed, hazard = 'quake', o = {}) {
+  const g = new Game(seed, { hazard }), d = g.d;
+  // the player found every other feature, then braced their three highest-scoring buildings
+  let t = 0;
+  for (const f of d.features) if (f.id % 2 === 0) g.found.add(f.id);     // found set seeded directly: reveal reads state, not taps
+  g.apply([EV.END_SPOT, t += 3]); g.apply([EV.ACK, t += 3]);
+  const sc = g.scores();
+  d.buildings.filter((b) => b.use !== 'hospital').sort((a, b) => sc[b.id].score - sc[a.id].score || a.id - b.id).slice(0, o.braces ?? 3)
+    .forEach((b) => g.apply([EV.BRACE, t += 2, b.id]));
+  g.apply([EV.QUAKE, t += 2]);
+  return g;
+}
+test('reveal: one card per failed building (worst first), the held card, and an overview; all from sim outputs', () => {
+  let sawFail = 0, sawHeld = 0;
+  for (const s of SEEDS) for (const hz of ['quake', 'flood']) {
+    const g = toQuake(s, hz), m = revealModel(g), o = g.outcome, d = g.d;
+    assert.deepEqual([...m.failed].sort((a, b) => a - b), [...o.collapsed].sort((a, b) => a - b));
+    assert.deepEqual(m.held, [...g.braced].filter((b) => !o.collapsed.has(b)).sort((a, b) => a - b));
+    assert.equal(m.cards[0].kind, 'overview'); assert.equal(m.cards[0].bid, OVERVIEW_CARD);
+    const fc = m.cards.filter((c) => c.kind === 'failed');
+    assert.equal(fc.length, o.collapsed.size);
+    for (let i = 1; i < fc.length; i++) assert.ok(fc[i - 1].b.risk >= fc[i].b.risk, 'worst first');
+    const tr = truth(d), kn = scoreAll(d, g.found);
+    for (const c of fc) {
+      assert.equal(c.b.risk, tr[c.bid].score); assert.equal(c.b.known, kn[c.bid].score);
+      assert.deepEqual(c.b.feats.map((f) => f.fid).sort((a, b) => a - b), d.features.filter((f) => f.bid === c.bid).map((f) => f.id));
+      for (const f of c.b.feats) assert.equal(f.spotted, g.found.has(f.fid));
+      assert.equal(c.b.missed, c.b.feats.filter((f) => !f.spotted).length);
+    }
+    const hc = m.cards.filter((c) => c.kind === 'held');
+    assert.equal(hc.length, m.held.length ? 1 : 0);
+    if (hc.length) assert.equal(hc[0].bid, HELD_CARD);
+    // the overview sorts every non-hospital building into exactly one band, with its outcome
+    const cells = m.cards[0].bands.flatMap((b) => b.cells);
+    assert.equal(cells.length, d.buildings.filter((b) => b.use !== 'hospital').length);
+    assert.equal(cells.filter((c) => c.failed).length, o.collapsed.size);
+    for (const c of m.cards) assert.ok(words(cardLine(c, 'building')) <= 8, `"${cardLine(c)}" is over 8 words`);
+    sawFail += fc.length; sawHeld += m.held.length;
+  }
+  assert.ok(sawFail > 20 && sawHeld > 20, 'the seeds exercise both failures and held braces');
+});
+test('reveal: high-risk buildings fail more often than low-risk ones (what the overview shows is true)', () => {
+  const n = { high: [0, 0], moderate: [0, 0], low: [0, 0] };
+  for (const s of SEEDS) {
+    const g = toQuake(s, 'quake', { braces: 0 });
+    for (const b of revealModel(g).cards[0].bands) { n[b.band][0] += b.failed; n[b.band][1] += b.cells.length; }
+  }
+  const rate = (k) => n[k][0] / n[k][1];
+  assert.ok(rate('high') > rate('moderate') && rate('moderate') > rate('low'), JSON.stringify(n));
+  assert.ok(rate('low') < 0.05, 'low risk rarely fails');
+});
+test('a replayed session rebuilds the identical reveal, REVEAL views included', () => {
+  for (const s of SEEDS.slice(0, 12)) for (const hz of ['quake', 'flood']) {
+    const g = playRandom(s, hz), r = replay(g.bytes());
+    assert.deepEqual(revealModel(r), revealModel(g));
+    assert.deepEqual(r.views, g.views);
+    assert.equal(g.views.length, revealModel(g).cards.length);
+  }
+});
+test('REVEAL events are recorded, change nothing, and are refused outside the reveal', () => {
+  const g = toQuake(SEEDS[3]);
+  const before = JSON.stringify({ o: [...g.outcome.collapsed], s: g.stage, b: [...g.braced] });
+  const m = revealModel(g);
+  for (const c of m.cards) assert.ok(g.apply([EV.REVEAL, 900, c.bid]));
+  assert.equal(g.apply([EV.REVEAL, 901, 200]), null, 'unknown building refused');
+  assert.equal(JSON.stringify({ o: [...g.outcome.collapsed], s: g.stage, b: [...g.braced] }), before);
+  assert.deepEqual(g.views.map((v) => v.bid), m.cards.map((c) => c.bid));
+  assert.equal(new Game(5).apply([EV.REVEAL, 1, 0]), null, 'not before the quake');
+  const r = replay(g.bytes());
+  assert.deepEqual(r.views, g.views);
+  assert.deepEqual(r.summary(), g.summary());
+  const v1 = g.bytes(); v1[2] = 1;
+  assert.equal(decode(v1).head.ver, 1, 'older version bytes still decode');
 });
