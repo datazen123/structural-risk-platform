@@ -395,3 +395,41 @@ against. A few entries reference discussions that were resolved by research —
 > raw prompts are not in this repository. The private verbatim log
 > `requirements/user-prompts.md` is gitignored (S00e) and was not present in
 > this working copy, so P027 is recorded here only.
+
+## P028 — 2026-12-16 — A preventative game on the same engine
+
+> Okay, so for rubble rum. I want to actually see what type of preventative things, preventative games that we could make. So Rubble Run is gonna be reactive, reacting to the disaster, how to find people inside of a rubble. But using this 3D engine and everything. Can we do something where we create some pet, um, 3D puzzle game, or the puzzle game, where, uh, There's, it's maybe doing something to prevent, doing something to prevent injury and death from an earthquake or flood. So, for example, the person playing the game, they might be like looking for things and they'll be improving the computer vision, um, algorithms, for example, um, for identifying structural risk inside of a district inside of an area of a high risk arctic area, for example. So if they identify some air conditioning or some type of, um, uh, constructural or, uh, e-designing, uh, makes the building more of a structural risk. then you can kind of rate and score the risk of that building. And then accordingly, if there's a change in risk to that structure, the building, the block, the neighborhood, et cetera. based on the heat rate, you can, uh, You can then identify the ideal evacuation routes for massive populations also. Maybe if there's something like a game like organize the sheep in a farm, you might be able to help out to prioritize emergency rooms and hospitals, people inside of intensive care units and surgery rooms, et cetera, so that they get priority care or maybe they have some type of measures to protect them in the event of an earthquake or a flood. And then that also will help you route and plan when roads go out and you have to like get resources to certain areas, food, water, essentially, survival essentials. So and we need to find a game that can actually do this, right? And remember, the concept of rubble run is to be a backend game. So it's the, it is the engine, and we can put any type of skin or shell on top of it. So, for example, in rubber run. This is, again, the reactive version in rubble run. you could put the skin of a forest over it, and then you are, and then you have an avatar, which is searching for treasures, you're doing like a treasure hunt, across some natural, beautiful landscape, but actually, when you're finding the treasure within a limited amount of time, throughout the obstacle course, you're actually navigating, say, the NOTO area in Japan or some other high risk earthquake or disaster or flood zone area, that could be any physical terrain that could be modeled, like some places in Indonesia or Taiwan or San Andreas, et cetera. And then, so you make that actual physical 3D layout, but then you put a skin on top of it so that it looks like, for example, some type of trees and elves and your dragons, and it becomes more, you can type it to a more friendlier demographic. So it doesn't have to be scientific. The game doesn't have to be scientific, right? Okay, so, um, gonna have to do a round of investigation. What types of games are out there? Or what types of 3D maps are public knowledge? that we need to be able to get access to access to that so that we can fit it hopefully as close as possible within that very lightweight progressive web app that can play on an old phone. If we need to increase the spec, I do want to see maybe it could be like a multifaceted launch. So there could be a higher end version. that will be due for educational purposes of recruiting. And in the beginning, maybe we do not have to, uh, recruit in advance to down to like, tier thing, developing countries. We can, we can launch into tier one and tier 2 countries where they're going to likely have a new phone and then, and another thing is we need to also map pair with, or at least get some expertise, make grabs on how to sell the game on these how to make the game. Due to the company for the marketing. So if I need to build in public, that might be something that I might do, even if it's revealing my face. So getting on X, getting on Reddit and getting on Facebook and then getting on social media, showing the game what it is and what it does, right? It's a game. It's a game for good. And so, um, maybe that is going to be kind of the branding position in the marketing position for the the app studio, which does rubble run and also whatever, I'm not sure the name, but you propose the best name for the, for its, um, its counterpart, which is uh, prevented to a preventative game, right? Which, I think, the preventative game should have a much higher priority, um, so that we actually can save injury and we can lossify. So based on that, build the next prototype, even if you cannot identify, uh, the physical 3D coordinates and really maps of real places, at least get a minimum viable product that, um, as soon as possible within your development and engineering and quality insurance, uh, LOP in your in your loop. So go ahead and take an initial pass. On that, and then update the, um, update the publishing, the published prep, uh, Pacific Guardian, Rubble Rum. That's my updates and feedback for now.
+
+- R-P028-1 Build a preventative puzzle game on the Rubble Run engine approach
+  (3D, lightweight PWA) that helps prevent injury and death from earthquakes
+  or floods. It takes priority over the reactive game (consistent with P010).
+- R-P028-2 Players look for building features that raise structural risk
+  (e.g. rooftop air-conditioning and tanks, risky added construction or
+  design) in a district; their finds are framed as labels that could improve
+  computer-vision screening.
+- R-P028-3 Found features rate and score a building's risk; risk aggregates to
+  block and neighbourhood; a change to a building changes the score (heat map).
+- R-P028-4 From the risk picture, identify evacuation routes for large
+  populations.
+- R-P028-5 A "organise the sheep on a farm" style puzzle prioritises hospital
+  patients (ICU, surgery and similar) and routes resources (food, water,
+  survival essentials) when roads are out.
+- R-P028-6 The engine is a backend: any skin can sit on top (e.g. a friendly
+  forest/fantasy skin over a physically modelled hazard zone such as Noto,
+  Indonesia, Taiwan or San Andreas). The game need not look scientific.
+- R-P028-7 Research which games exist and which public 3D maps can be used,
+  fitting as closely as possible into a PWA that runs on an old phone.
+- R-P028-8 Consider a multi-tier launch: a higher-spec version for education
+  and recruiting; launch first in tier-1/tier-2 countries (newer phones).
+- R-P028-9 Marketing and build-in-public: X, Reddit, Facebook and other social
+  media; positioning as "a game for good" for the studio behind Rubble Run.
+- R-P028-10 Propose the best name for the preventative counterpart.
+- R-P028-11 Build an MVP now, even without real 3D coordinates, through a
+  development, engineering and QA loop.
+- R-P028-12 Update the publishing prep (Pacific Guardian, Rubble Run).
+
+> Note, 2026-12-16: R-P028-1..6 and -11 are built in `apps/brace/` (S18).
+> R-P028-7 (research) and R-P028-12 (publishing prep) were handled outside this
+> build session. "Brace" is a working name only: it collides with the CDC's
+> BRACE framework and an existing "Learn to Brace" app (R-P028-10 open). The
+> display title "Brace: Before the Quake" lives in `apps/brace/src/config.js`.

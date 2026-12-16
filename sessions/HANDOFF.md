@@ -4,6 +4,50 @@ Newest first. Append a block when a session ends. See `sessions/README.md`.
 
 ---
 
+## S18 — Brace MVP (preventative game) — 2026-12-16 — status: playable prototype (not deployed)
+
+Built `apps/brace/` for P028: the preventative counterpart to Rubble Run.
+Display title "Brace: Before the Quake" (working name; collides with CDC BRACE
+and "Learn to Brace" — rename in `apps/brace/src/config.js` only). Branch
+`claude/hopeful-goodall-dgplvg`.
+
+**Playable:** four touch-first stages on one seeded, generated district —
+Spot (label risky features in a Canvas 2D perspective view), Score (change
+event re-scores a building; block-level heat map; brace 3 buildings), Route
+(tap corners to draw evacuation routes after a deterministic quake or flood;
+integer crowd-flow sim), Triage ("herd the flock": patients and supply trucks
+to hospitals/shelter under capacity, road and deadline rules, scored against
+an exact solver). City and Grove skins; the sim never reads the skin
+(ADR-010, proposed). Labels stay on device; COCO-style export marked synthetic.
+
+**Measured 2026-12-16:** single-file bundle 42.1 KB gz; deployed first visit
+67.2 KB gz. `scripts/test.sh`: Brace logic 18/18 (incl. 24 whole sessions
+replayed bit-exactly from ~200–400-byte logs), browser 5/5 (all stages by
+synthetic taps at 390x844 and 360x800, skin switch, pause, offline reload via
+SW, single-file bundle with all network refused and localStorage blocked).
+
+**Artifacts:** `python3 scripts/bundle-brace.py` → `dist-brace-single/index.html`
+(no network, no SW; for a claude.ai artifact). `./scripts/build-pages-brace.sh`
+→ `dist-brace/`. Both gitignored like `dist/`.
+
+**Surprises:**
+- Concatenating modules into one script means any two top-level names that
+  collide break the bundle; `bundle-brace.py` runs `node --check` to catch it.
+  Never use `import { x as y }` in Brace: the bundler strips imports.
+- The first replay test failed: an off-screen tap quantised to >255 was scored
+  live but stored `& 255`. `Game.apply` now refuses any event that would not
+  survive byte encoding (quantise-first, same lesson as S02a).
+- The portrait route map is width-limited; a square district leaves empty
+  space above and below on tall phones.
+
+**Open:** no real geometry or importer; tap resolution uses float trig (labels
+near the hit radius could differ across engines, unmeasured); not tested on a
+real phone; Brace's log is a draft outside `telemetry.v1` (needs an ADR under
+C3 to join); P-154 items not modelled: short columns, URM, plan irregularity;
+Rubble Run not yet on the skin interface; R-P028-10 (final name) open.
+
+---
+
 ## S03d — publication hardening — 2026-12-16 — status: complete (not deployed)
 
 Fixes every finding of the 2026-12-16 review (P027). Branch
