@@ -197,7 +197,27 @@ table.w td:last-child{text-align:right;font-weight:700;font-variant-numeric:tabu
 .stat dt{font-size:11.5px;color:var(--ink3);text-transform:uppercase;letter-spacing:.06em}
 .stat dd{font-size:20px;font-weight:750;font-variant-numeric:tabular-nums}
 textarea{width:100%;height:120px;font:12px/1.4 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--panel2);color:var(--ink)}
-@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* show-don't-tell pieces (v0.3.0; deck.js injects the reveal deck's own CSS) */
+.chg{display:grid;grid-template-columns:74px 1fr;align-items:center;gap:8px;margin:4px 0;font-size:12.5px;font-weight:650;color:var(--ink2)}
+.chgk{display:flex;align-items:center;gap:4px}
+.exrow{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.sheet p.fine2{font-size:13px;margin:6px 0 4px}
+.howto{display:flex;gap:10px;align-items:center;margin-bottom:6px}
+#panel .howto p{margin:0;font-size:14px;color:var(--ink)}
+.howto .ex{flex:none;margin:0}
+.exp{stroke-dasharray:140;stroke-dashoffset:140;animation:exdraw 2.6s ease-in-out infinite}
+.exd{opacity:0;animation:expop 2.6s ease-out infinite}
+@keyframes exdraw{0%{stroke-dashoffset:140}60%,100%{stroke-dashoffset:0}}
+@keyframes expop{0%{opacity:0}12%,90%{opacity:1}100%{opacity:0}}
+.need{display:inline-flex;align-items:center;gap:2px;color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,var(--panel))}
+.need.met{color:var(--good)}
+.lostrow{display:inline-flex;align-items:center;gap:5px;margin-right:6px}
+.needkey{display:flex;gap:12px;font-size:12px;color:var(--ink2);margin:-4px 0 8px;font-weight:650}
+.needkey span{display:inline-flex;align-items:center;gap:3px}
+.nreq{display:inline-flex;vertical-align:-2px;margin-right:2px;color:var(--ink2)}
+.lostkv .tag{display:inline-flex;align-items:center;gap:3px}
+.tok .dot svg{color:#fff}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.exp{stroke-dashoffset:0}.exd{opacity:1}}
 @media (max-width:370px){.tool{font-size:10.5px}#stagename{font-size:13px}}
 </style>
 </head>
@@ -214,6 +234,7 @@ textarea{width:100%;height:120px;font:12px/1.4 ui-monospace,Menlo,monospace;bord
   <div id="toast" class="off" aria-hidden="true"></div>
   <div id="coach" hidden aria-hidden="true"></div>
   <div id="flash" hidden aria-hidden="true"><i></i><span>Like this</span></div>
+  <div id="calls" class="calls" aria-hidden="true"></div>
 
   <div id="camctl" hidden>
     <button class="ibtn" id="rotl" type="button" aria-label="Rotate left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v5h5"/></svg></button>
