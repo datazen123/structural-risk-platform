@@ -338,3 +338,37 @@ with commercial consequences and should not be made by default.
 **Drift risk, third mention:** `apps/game/` is the source, the published
 artifact is a bundle of it, and nothing enforces sync. `scripts/bundle-game.py`
 makes it reproducible but not automatic. S07 should own it.
+
+---
+
+## S19 — Brace HD and the world-coherence gate — 2026-12-16 — status: prototype
+
+Owner prompt P029 (logged with R-P029-1..9). Built `apps/brace-hd/`: the same
+seeded Brace game as the MVP (sim imported unchanged from `apps/brace/src`),
+drawn with three.js 0.187.0 + pmndrs postprocessing 6.39.6 from a kit modelled
+in headless Blender (`tools/assets/`, bpy 5.3.1, meshopt). PWA first load
+296.6 KB gz; single-file artifact 300.9 KB gz with no network requests.
+ADR-011 (proposed) records the tier and the gate.
+
+**World coherence (R-P029-7).** `tools/worldlint/`: 12 deterministic rules over
+192 generated scenes, plus a match of the rendered three.js scene against the
+linted manifest; 0 errors. Each rule has a mutation test. It caught real
+incoherences the eye missed (tanks floating 3.2 m above roofs because the sim
+places them at full height beside added storeys; Grove caps over neighbours;
+z-fighting decals). Screenshot rubric: 5 rounds, final City 4/4/3/4/4/4/4/3,
+Grove 4/4/4/4/4/4/5/3 (`docs/qa/`). Below 4: City scale (the generator's 25-45 m
+slab footprints; needs a sim change) and "would a premium studio ship" (primitive
+kit; needs authored hero assets through the same pipeline).
+
+**Tests.** `scripts/test.sh` now runs worldlint and HD unit tests always, and
+HD builds + browser tests where `apps/brace-hd/node_modules` and Playwright
+exist. Browser test replays the HD event log through the MVP sim and requires an
+identical summary.
+
+**Open / next.**
+1. Wire the adaptive Spot round from `feature/brace-adaptive` through
+   `spotRoundConfig()` in `apps/brace-hd/src/main.js` (the only seam).
+2. Measure on real phones; Capacitor wrapper for the App Store path.
+3. WebGPU path is not built (WebGL only).
+4. "Pacific Guardian" still undefined; README rates against written constraints.
+5. Run `tools/worldlint/shots.mjs` before releases (not in CI: slow).

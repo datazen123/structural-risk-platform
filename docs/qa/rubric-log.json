@@ -1,0 +1,48 @@
+{
+  "format": "brace-hd.rubric-log.v1",
+  "rubric": ["art_direction_fit", "readability_tappable_vs_not", "scale_plausibility", "grounding_floating", "clutter", "lighting_colour_harmony", "setting_congruence", "premium_studio_would_ship"],
+  "scale": "1 = unacceptable, 3 = acceptable prototype, 4 = good, 5 = shippable at a premium studio",
+  "reviewer": "Claude (agent), by eye on 16 screenshots per round: 8 poses x 2 skins, 390x844, deviceScaleFactor 1, seed 12345, headless Chromium + SwiftShader",
+  "tool": "tools/worldlint/shots.mjs",
+  "rounds": [
+    {
+      "round": 0, "date": "2026-12-16", "build": "first playable HD build",
+      "scores": { "city": [2, 2, 3, 4, 4, 2, 4, 2], "grove": [3, 2, 3, 4, 4, 2, 4, 2] },
+      "worst": ["colours dark and muddy (sRGB converted twice)", "heat map invisible from above (roofs not tinted)", "route ribbons invisible (back-face culled, under road decals)", "tilt-shift and fog wash out the overview", "faceted low-poly blobs in the Grove"],
+      "fixes_next": ["single sRGB->linear conversion", "DoubleSide ribbons lifted 22 cm with polygon offset", "tilt and fog scale with camera distance", "smooth shading on organic parts", "stone base course", "rubble mound over failed footprints"]
+    },
+    {
+      "round": 1, "date": "2026-12-16",
+      "scores": { "city": [3, 3, 3, 4, 4, 3, 4, 3], "grove": [3, 3, 3, 4, 4, 3, 4, 3] },
+      "worst": ["evacuees unreadable from the overview (1.7 m figures)", "neighbourhood marker clipped at the screen edge", "City façades read as warehouses: no structural grid", "one Grove route frame rendered blank (cause found in round 5)"],
+      "fixes_next": ["2D packet dots over the 3D crowd", "overview margin 6 %", "pilasters every second bay", "roof colour variety", "stronger grade"]
+    },
+    {
+      "round": 2, "date": "2026-12-16",
+      "scores": { "city": [3, 4, 3, 4, 4, 3, 4, 3], "grove": [4, 3, 3, 4, 4, 4, 4, 3] },
+      "worst": ["evacuation camera framed off-centre", "pilasters too faint", "windows small for the bay", "City still pale and evenly lit"],
+      "fixes_next": ["frame from the sheet's real height (ResizeObserver)", "closer opening camera (diorama)", "windows 30 % wider", "warmer and cooler wall palette"]
+    },
+    {
+      "round": 3, "date": "2026-12-16",
+      "scores": { "city": [3, 4, 3, 4, 4, 3, 4, 3], "grove": [4, 3, 3, 4, 4, 4, 4, 3] },
+      "worst": ["tilt-shift too strong at the new closer camera", "roofs are large empty planes from the game camera", "flat lighting (hemisphere too strong)"],
+      "fixes_next": ["softer tilt (kernel 1, wider band)", "stair bulkheads on roofs >= 3 storeys, new lint rule: roof items must not collide", "sun 3.3 / hemi 0.62"]
+    },
+    {
+      "round": 4, "date": "2026-12-16",
+      "scores": { "city": [4, 4, 3, 3, 4, 4, 4, 3], "grove": [4, 3, 3, 4, 4, 4, 4, 3] },
+      "worst": ["school pitch z-fights its running track (orange wedge): an incongruity the scene-graph rules missed", "Grove heat map hidden under leaf and mushroom caps"],
+      "fixes_next": ["decal layers 4 cm apart, new lint check: overlapping coplanar decals of different colour", "caps carry the heat tint"]
+    },
+    {
+      "round": 5, "date": "2026-12-16", "build": "final for this session",
+      "scores": { "city": [4, 4, 3, 4, 4, 4, 4, 3], "grove": [4, 4, 4, 4, 4, 4, 5, 3] },
+      "worst": ["blank 3D frames after an adaptive-resolution change (SMAA reloads its lookup images): fixed by MSAA on the scene target", "City blocks are 25-45 m slab buildings from the sim's generator: plausible but monotonous"],
+      "not_at_4": {
+        "scale_plausibility (City 3)": "The sim's district generator makes 25-45 m wide, 2-7 storey footprints on 100 m blocks. ADR-010/011 forbid the presentation from changing the sim, so the look cannot split them into finer-grain buildings. Fix belongs in the generator (or a real-data importer) and needs a sim change, coordinated with feature/brace-adaptive.",
+        "premium_studio_would_ship (3)": "Primitive-built kit with flat colours, no textures, no character animation, no authored hero props. A studio would ship the pipeline and the gates, not these assets. Next: hand-authored or Rodin/Meshy hero props through the same tagging + lint pipeline (research R-brace-02 §2c)."
+      }
+    }
+  ]
+}
