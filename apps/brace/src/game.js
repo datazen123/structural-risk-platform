@@ -2,12 +2,17 @@
 // Every state change goes through apply(event), which records the (already
 // quantised) event. replay(bytes) rebuilds the identical game from the log.
 // Stages: spot -> score -> route -> triage -> done.
+// Spot runs either as one open hunt (v0.1, no ROUND events: what the HD client
+// does today) or as a series of short adaptive rounds (EV.ROUND, v0.2): each
+// round names its active risk types and targets; labels outside a round, or
+// with a type the round has not unlocked, are refused.
 import { generate } from './district.js';
 import { resolveTap } from './cam.js';
 import { scoreAll, truth, changeEvent, hazardOutcome } from './risk.js';
 import { routeValid, simulate } from './evac.js';
 import { scenario, canPlace, evaluate, solve } from './triage.js';
 import { EV, encode, decode } from './tele.js';
+import { planRound, fromRoundBytes, roundSeed, listOf } from './adapt.js';
 
 export const SPOT_SECONDS = 90;
 export const BRACES = 3;
@@ -28,7 +33,11 @@ export class Game {
     this.braced = new Set();
     this.outcome = null; this.routes = []; this.evac = null;
     this.sc = null; this.assign = []; this.triage = null; this.best = null;
+    /** Adaptive spot rounds, in order; `round` is the current (or last) one. */
+    this.rounds = []; this.round = null;
   }
+  /** A round is open: started and not ended. */
+  get inRound() { return !!this.round && this.round.end < 0; }
 
   /** Apply one event. Returns a result for UI feedback, or null if refused
    *  (a refused event is not recorded). */
@@ -46,6 +55,8 @@ export class Game {
         if (this.stage !== 'spot') return null;
         const [, , cls, su, sv, ...cam] = ev;
         if (cls < 0 || cls > 4 || cam.length !== 6) return null;
+        const R = this.round;
+        if (this.rounds.length && (!this.inRound || !listOf(R.cfg.cats).includes(cls))) return null;
         const { fid, bid } = resolveTap(d, cam, su, sv, cls, this.found);
         let result;
         if (fid < 0) result = 'none';
@@ -53,11 +64,38 @@ export class Game {
         else if (this.found.has(fid)) result = 'repeat';
         else { result = 'hit'; this.found.add(fid); }
         const l = { t, cls, su, sv, cam, fid, bid, result };
+        if (R) {
+          l.round = R.i;
+          l.hinted = fid >= 0 && R.hints.some((h) => h.fid === fid);
+          if (result === 'hit' && R.targets.every((x) => this.found.has(x))) { R.end = t; R.why = 'complete'; l.done = true; }
+        }
         this.labels.push(l);
         return l;
       }
+      case EV.ROUND: {
+        if (this.stage !== 'spot' || this.inRound || ev.length !== 28) return null;
+        const { cfg, skill } = fromRoundBytes(ev.slice(2));
+        if (cfg.level < 1 || cfg.level > 5 || !cfg.cats) return null;
+        const plan = planRound(d, cfg, this.found, roundSeed(this.seed, this.rounds.length));
+        if (!plan) return null;
+        this.round = { i: this.rounds.length, t0: t, end: -1, why: '', cfg, skill, ...plan, hints: [] };
+        this.rounds.push(this.round);
+        return this.round;
+      }
+      case EV.HINT: {
+        const R = this.round, fid = ev[2];
+        if (this.stage !== 'spot' || !this.inRound || !R.targets.includes(fid) || this.found.has(fid)) return null;
+        const h = { fid, t, why: ev[3] };
+        R.hints.push(h);
+        return h;
+      }
+      case EV.END_ROUND:
+        if (this.stage !== 'spot' || !this.inRound) return null;
+        this.round.end = t; this.round.why = ev[2] === 1 ? 'timeout' : 'ended';
+        return this.round;
       case EV.END_SPOT:
         if (this.stage !== 'spot') return null;
+        if (this.inRound) { this.round.end = t; this.round.why = 'ended'; }
         this.stage = 'score';
         this.change = changeEvent(d);
         return { stage: 'score' };
@@ -129,6 +167,35 @@ export class Game {
   /** Why a token cannot go somewhere (for feedback), without applying. */
   check(tok, dest) { return canPlace(this.sc, this.assign, tok, dest); }
 
+  /** What round i (default: the last) tells the skill model, from the log alone.
+   *  @returns {import('./adapt.js').RoundReport & {skill:import('./adapt.js').Skill, i:number}} */
+  roundReport(i = this.rounds.length - 1) {
+    const R = this.rounds[i];
+    if (!R) return null;
+    const L = this.labels.filter((l) => l.round === i);
+    const hitAt = new Map(L.filter((l) => l.result === 'hit').map((l) => [l.fid, l.t - R.t0]));
+    const tset = new Set(R.targets);
+    return { i, cfg: R.cfg, skill: R.skill, why: R.why, dur: (R.end < 0 ? R.t0 : R.end) - R.t0,
+      autoHints: R.hints.filter((h) => h.why > 0).length,
+      targets: R.targets.map((fid) => ({ fid, cls: this.d.features[fid].cls, at: hitAt.has(fid) ? hitAt.get(fid) : -1, hinted: R.hints.some((h) => h.fid === fid) })),
+      extra: L.filter((l) => l.result === 'hit' && !tset.has(l.fid)).map((l) => ({ cls: l.cls, at: l.t - R.t0 })),
+      wrong: L.filter((l) => l.result === 'wrong' || l.result === 'none').map((l) => ({ cls: l.cls, at: l.t - R.t0 })) };
+  }
+  /** What the current (or last) Spot round asks for, in the shape the HD
+   *  client's seam expects (apps/brace-hd/src/main.js spotRoundConfig): the
+   *  risk-type ids the player may label and those new this round. Without
+   *  rounds (the open v0.1 hunt) every type is asked at once. */
+  roundConfig() {
+    if (!this.round) return { classes: [0, 1, 2, 3, 4], news: [] };
+    return { classes: listOf(this.round.cfg.cats).sort((a, b) => a - b), news: listOf(this.round.cfg.news), level: this.round.cfg.level };
+  }
+  /** Progress inside the current round. */
+  roundStats() {
+    const R = this.round;
+    if (!R) return null;
+    return { found: R.targets.filter((x) => this.found.has(x)).length, total: R.targets.length };
+  }
+
   spotStats() {
     const L = this.labels, total = this.d.features.filter((f) => !f.change).length;
     const hit = L.filter((l) => l.result === 'hit').length;
@@ -141,6 +208,7 @@ export class Game {
   summary() {
     const s = this.spotStats();
     const out = { seed: this.seed, hazard: this.hazard, stage: this.stage, spot: s,
+      rounds: this.rounds.map((R) => ({ level: R.cfg.level, cats: R.cfg.cats, targets: R.targets, why: R.why, hints: R.hints.length })),
       braced: [...this.braced].sort((a, b) => a - b), events: this.log.length };
     if (this.outcome) out.hazardResult = { collapsed: [...this.outcome.collapsed].sort((a, b) => a - b),
       blocked: [...this.outcome.blocked].sort((a, b) => a - b) };

@@ -8,13 +8,16 @@ rights: `git push origin --tags`.
 | Version | Commit | Date | What | Where it was published |
 |---|---|---|---|---|
 | brace-v0.1.0 | `b95eb6e` | 2026-12-16 | First playable MVP: Spot (5 risk types at once), Score + heat map, Route, Triage; City + Grove skins | claude.ai artifact "Brace: Before the Quake (prototype)", version 1797428022-d274 |
+| brace-v0.2.0 | `MERGE_SHA` (merge of `feature/brace-adaptive`) | 2026-12-16 | Onboarding + adaptive difficulty: 15–20 s one-type tutorial with hint flash, short rounds adding one risk type at a time, per-type skill model (levels 1–5, persisted), telemetry v1 | Not yet republished; rebuild with `python3 scripts/bundle-brace.py` |
 
 ## Playtest log
 
 - **2026-12-16, owner, iPhone, v0.1.0:** "So far I think it's fun." Spot asks for all
   five risk types at once, which feels like 5/5 difficulty. Wanted: hints first,
   start at about 1/5, a first level of 15–20 s that teaches the controls, then
-  difficulty that adapts to detected skill. Tracked for v0.2.0.
+  difficulty that adapts to detected skill. Logged as P030; addressed in v0.2.0
+  (`docs/design-onboarding-dda.md`). Next: a real first-timer playtest on a phone
+  to replace the synthetic timing model.
 
 # Related releases in this repo
 

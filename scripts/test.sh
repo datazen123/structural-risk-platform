@@ -21,6 +21,10 @@ echo "== Brace HD: composer, kit, linter mutation tests, daily seed, replay pari
 node --test apps/brace-hd/test/unit.test.mjs
 
 echo
+echo "== Brace onboarding + adaptive difficulty (synthetic players, apps/brace/docs/design-onboarding-dda.md) =="
+node apps/brace/test/players.mjs
+
+echo
 echo "== replay fidelity (ADR-002, R5: shipped path must replay bit-exactly) =="
 node --test packages/contract/test/replay.test.mjs
 

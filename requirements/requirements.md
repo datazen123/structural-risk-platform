@@ -467,3 +467,37 @@ against. A few entries reference discussions that were resolved by research —
 > `research/R-brace-01-preventative-game.md` and
 > `research/R-brace-02-viral-ai3d-qa.md`. R-P029-3..5, -7 and -8 are built in
 > `apps/brace-hd/`, `tools/assets/` and `tools/worldlint/` (S19, ADR-011).
+
+## P030 — 2026-12-16 — Brace playtest: start easy, hint, adapt
+
+Context: the owner played Brace v0.1.0 on an iPhone. The screenshot showed the
+Spot stage at "0 of 20 found" with 1:23 left on the timer and five type buttons
+(Roof mass, Added storey, Soft storey, Parapet/sign, Pounding).
+
+> Mark, commit, push, this version/branch before proceeding.
+> - so far I think it's fun, so proceed as a aaa-studio would (do research as needed)
+>
+> Current version is having me the player find too many types of risks at once (this is like a 5/5 stars difficulty mode) 
+> Give hints at the beginning and start at like 1/5 difficulty and adapt if player is fast to figure out what the 5 categories of risks are 
+> (Hint by flashing briefly insane a of them) 
+> Design first level to be pretty easy, 
+> And shorter -- initial game should be 15-20 seconds to train/program the user
+> And then make it adaptive to their  continually detected skill level/progress-- 
+> - do aaa-studio level version control throughout your work
+
+("flashing briefly insane a of them" is read as "flashing briefly in a few of them".)
+
+- R-P030-1 Mark, commit and push the current version before changing it
+  (done: brace-v0.1.0 at `b95eb6e`, ledger commit `e26de9f`).
+- R-P030-2 Work as a AAA studio would, with research as needed.
+- R-P030-3 v0.1.0 asks for all five risk types at once, which is 5/5
+  difficulty. Start at about 1/5.
+- R-P030-4 Give hints at the beginning by briefly flashing a few instances.
+- R-P030-5 The first level is easy and short: 15–20 s to train the player.
+- R-P030-6 Adapt when the player learns the five types quickly; keep adapting
+  to their continually detected skill and progress.
+- R-P030-7 AAA-level version control throughout (small conventional commits,
+  semver, tags, changelog).
+
+> Note, 2026-12-16: built in brace-v0.2.0 (`apps/brace/src/adapt.js`, design
+> `apps/brace/docs/design-onboarding-dda.md`).

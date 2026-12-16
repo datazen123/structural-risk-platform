@@ -4,6 +4,53 @@ Newest first. Append a block when a session ends. See `sessions/README.md`.
 
 ---
 
+## S20 — Brace v0.2.0: onboarding + adaptive difficulty — 2026-12-16 — status: merged, tagged locally
+
+P030 (owner playtest of v0.1.0): Spot felt like 5/5 difficulty. Built on
+`feature/brace-adaptive` (a worktree off `e26de9f`) and merged no-ff into
+`claude/hopeful-goodall-dgplvg`. Local tag `brace-v0.2.0` is on the merge;
+tag pushes are refused here, so push it from a machine with tag rights.
+
+**What changed:**
+- `apps/brace/src/adapt.js` (pure, integer-only) holds the skill model, round
+  configs, planner, tutorial seed and camera framing.
+- `Game` has three new events: ROUND (config + skill snapshot), HINT and
+  END_ROUND. Telemetry is now v1; v0 logs still decode.
+- The client runs a soft-storey tutorial with a hint flash, then adaptive
+  rounds. Score, Route and Triage are unchanged after "Continue to the block".
+- Design: `apps/brace/docs/design-onboarding-dda.md`.
+
+**For the HD client (apps/brace-hd):** it still plays the open v0.1 hunt
+(no ROUND events) and works unchanged. To adopt onboarding:
+1. Call `nextRoundConfig(skill, roundSeed(seed, i))`.
+2. Apply `[EV.ROUND, t, ...roundBytes(cfg, skill)]`.
+3. Frame `game.round.focus` with `frameCam`.
+4. Emit `EV.HINT` for flashes.
+5. Call `updateSkill(skill, game.roundReport())` after each round.
+
+**Surprises:**
+- Soft storeys only read from their open side and from a lowish camera, so
+  the planner keeps a round's soft storeys on one street front, and the
+  client uses pitch 0.74 when one is a target.
+- Only about half of generated districts can host a close tutorial.
+  `tutorialSeed` advances a first-timer's seed until one can.
+- Treating hinted finds as zero evidence stalled the introduction of new types
+  (a new type's only target is often the flashed one). They now count as weak,
+  half-weight evidence.
+- A hint flash could expire while the camera was still gliding. Its 1.2 s now
+  starts when the camera settles.
+
+**Open:**
+- The thresholds and the first-timer model are tuned on synthetic players only;
+  a real first-timer phone playtest is needed.
+- Districts can run thin on a type, which gives rounds of 2 targets.
+- There are no purpose-built near-miss decoys yet.
+- The expert browser test failed once in about ten runs and did not reproduce
+  (timing-dependent; watch it).
+- The v0.2.0 artifact has not been republished.
+
+---
+
 ## S18 — Brace MVP (preventative game) — 2026-12-16 — status: playable prototype (not deployed)
 
 Built `apps/brace/` for P028: the preventative counterpart to Rubble Run.

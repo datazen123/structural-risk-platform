@@ -36,7 +36,7 @@ Four short stages, all touch-first, each about a minute or two.
 
 | Stage | Player does | Game does |
 |---|---|---|
-| 1 Spot (90 s) | Picks a feature type, taps it on the 3D block. Drag to pan; pinch/twist or the buttons to zoom/rotate. | Resolves each tap against ground truth; feedback per tap; precision and recall. Every tap is a label. |
+| 1 Spot (short rounds) | A 15–20 s tutorial with one risk type and a flashed example, then rounds of about 20–40 s that each add at most one new type. Picks a type, taps it on the 3D block. Drag to pan; pinch/twist or the buttons to zoom/rotate. | Plans each round from a per-type skill estimate (levels 1–5, persisted). Hints after idle time or wrong taps. Resolves each tap against ground truth. Every tap is a label. Level 5 is the v0.1 full hunt. |
 | 2 Score | Acknowledges a change (new imagery: a rooftop tank appeared), inspects buildings, braces up to 3. | Re-scores the changed building (S16, "continuous integration for buildings"). Heat map by block average; neighbourhood averages; "detailed evaluation suggested" flag at 60+. |
 | 3 Route | Taps street corners from each neighbourhood's meeting point to an open space. | Deterministic hazard: buildings fail by their *true* score (found or not), bracing cuts that by 60%; debris closes the streets they face. A crowd-flow sim runs 10 minutes. |
 | 4 Triage ("herd the flock") | Drags or taps patient groups and supply trucks to two hospitals and a shelter. | Capacity, road closures, deadlines (ICU 15 min, surgery 25, dialysis 40), ICU needs power and dialysis needs water where the destination lacks them. Score is shown against the exact optimum. |
@@ -47,6 +47,25 @@ parapets a falling hazard). Heavy rooftop mass is not a P-154 item and its
 evidence is weaker, so it weighs least (6). Everything else is a game number and
 is labelled as such on screen. A screening can only suggest a closer look; the
 game never says a building is safe.
+
+### Onboarding and adaptive difficulty (v0.2.0)
+
+Full design, maths, tuning table and sources: [`docs/design-onboarding-dda.md`](docs/design-onboarding-dda.md).
+
+- **Tutorial:** soft storey only, 2–3 targets, a close low camera, a 1.2 s "Like
+  this" flash (a static ring under reduced motion), coach line, 45 s timer. It
+  ends on the last find.
+- **Teaching order:** soft storey → parapet/sign → roof mass → added storey →
+  pounding. One new type per round; two for a fast player; none, with more
+  hints, for a struggling one.
+- **API:** `nextRoundConfig(skill, seed)`, `planRound(d, cfg, found, seed)` and
+  `updateSkill(skill, roundReport)` in `src/adapt.js`. They are pure and
+  integer-only, and shared with the HD client.
+- **Persistence:** the skill is kept in `localStorage['brace.skill']`. Settings →
+  Training shows the level and has Reset training and Skip to the block.
+- **Tuning report:** `node apps/brace/test/players.mjs`.
+- **Screenshots:** `node apps/brace/test/shots.mjs <dir>` captures tutorial,
+  success, round 2 and level-4 shots at 390×844.
 
 ## Code map
 
@@ -59,6 +78,7 @@ game never says a building is safe.
 | `src/triage.js` | yes | Scenario, placement rules, evaluation, exact solver |
 | `src/cam.js` | yes | Orbit camera, projection, quantisation, tap resolution |
 | `src/tele.js` | yes | Binary event log, base64, COCO-style export |
+| `src/adapt.js` | yes | Skill model, round configs, round planner, tutorial seed, camera framing |
 | `src/game.js` | yes | The state machine; `apply(event)` and `replay(bytes)` |
 | `src/skins.js` | yes | City and Grove skins |
 | `src/view.js` | DOM | Canvas 2D renderer |
@@ -143,7 +163,7 @@ The Rubble Run Tap idea applied to labels: integer events, quantised first,
 resolved from the quantised values, so the log replays to the identical result.
 
 ```
-header  'B' 'R' ver flags(bit0 flood) seed:u32le skin:u8           9 bytes
+header  'B' 'R' ver(1) flags(bit0 flood) seed:u32le skin:u8        9 bytes
 event   kind:u8 t:u16le(deciseconds) payload:u8*
   1 LABEL     cls su sv  yaw pitch dist tx ty aspect     tap (u,v in 0..255) + camera (6 bytes)
   2 END_SPOT  3 ACK  5 QUAKE  8 EVAC  10 DISPATCH         (no payload)
@@ -151,7 +171,13 @@ event   kind:u8 t:u16le(deciseconds) payload:u8*
   6 ROUTE     hood space n node*n
   7 CLEAR     hood
   9 ASSIGN    token dest+1                                 0 = back to the yard
+ 11 ROUND     cfg(11) skill(15)                            round config + skill snapshot it came from
+ 12 HINT      fid why                                      0 flash for a new type, 1 idle, 2 wrong taps
+ 13 END_ROUND why                                          1 timeout, 2 player
 ```
+
+Labels and COCO annotations carry `hinted: true` when the game showed that
+feature first; weight those lower as training signal. v0 logs still decode.
 
 A full session is about 200–400 bytes (C1 allows 8 KB). `replay(bytes)`
 rebuilds the game; a unit test replays 24 whole sessions bit-exactly. The
@@ -177,5 +203,7 @@ nothing is uploaded. Last session and labels are kept in `localStorage`
   resolution uses `Math.sin/cos/exp`, so a label near a hit-radius edge could
   in principle resolve differently on another engine. Unmeasured.
 - Not measured on real phones. Desktop Chromium emulation only.
+- Adaptive thresholds and the first-timer timing model are tuned on synthetic
+  players only, not real first-time players.
 - Telemetry is a draft; it is not part of `telemetry.v1` (S02) and would need
   an ADR to join it (C3).
