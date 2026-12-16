@@ -224,7 +224,9 @@ function scorePanel() {
 }
 function focusBuilding(bid) {
   const b = game.d.buildings[bid];
-  goal = { ...cam, tx: (b.x0 + b.x1) / 2, ty: (b.y0 + b.y1) / 2, dist: Math.min(cam.dist, 270) };
+  // close enough to see the change, far enough to read the block heat map
+  const f = fitCam(game.d, view.area(inset).aspect, cam.pitch, cam.yaw, 0);
+  goal = clampCam({ ...cam, tx: (b.x0 + b.x1) / 2, ty: (b.y0 + b.y1) / 2, dist: f.dist * 0.5 });
   if (reduced.matches) { cam = goal; goal = null; }
 }
 function howCard() {
@@ -739,7 +741,8 @@ function overlay(v, ctx, S) {
       if (tri) continue;
       const [x, y] = v.P((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2, 0);
       const fill = flow ? flow.fill[s.id] : 0;
-      label(ctx, `${W().space[s.kind]} · ${flow ? fill + '/' : ''}${s.cap}`, x, y, skin.ui['--good'], 12.5);
+      label(ctx, W().space[s.kind], x, y - 8, skin.ui['--good'], 12.5);
+      label(ctx, `${flow ? fill + ' / ' : 'room for '}${s.cap}`, x, y + 8, skin.ui['--good'], 11.5, 650);
     }
     // routes
     if (!tri) game.routes.forEach((rt, h) => { if (rt) polyline(ctx, v, rt.nodes, HOOD_COL[h], 6, 0.85); });
