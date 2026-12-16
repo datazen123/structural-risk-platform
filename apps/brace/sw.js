@@ -7,7 +7,7 @@ const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png',
   './src/main.js', './src/game.js', './src/district.js', './src/risk.js', './src/evac.js',
-  './src/triage.js', './src/cam.js', './src/view.js', './src/skins.js', './src/tele.js', './src/config.js',
+  './src/triage.js', './src/cam.js', './src/view.js', './src/skins.js', './src/tele.js', './src/config.js', './src/adapt.js',
   '../game/src/rng.js'
 ];
 self.addEventListener('install', e => {
