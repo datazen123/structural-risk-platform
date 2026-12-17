@@ -1102,13 +1102,19 @@ function rdOverlay(now) {
   // on a "full" card the full space is red and the ideal's space shows it had room
   const fx = focus >= 0 ? rd.m.hoods[focus] : null, fdv = fx && fx.tries && fx.tryCue ? fx.tryCue : fx;
   const fullSp = fdv && rdCue(fx) === 'full' ? fdv.full : -1, roomSp = fullSp >= 0 ? fdv.room : -1;
+  // label anchors, pushed apart when two spaces sit close on screen (narrow phones, tilted views)
+  const lp = d.spaces.map((s2) => { const [x0, y] = P((s2.x0 + s2.x1) / 2, (s2.y0 + s2.y1) / 2, 0); return [Math.max(62, Math.min(W - 62, x0)), y]; });
+  for (let i = 0; i < lp.length; i++) for (let j = i + 1; j < lp.length; j++) {
+    const dx = lp[j][0] - lp[i][0], need = 124 - Math.abs(dx);
+    if (need > 0 && Math.abs(lp[j][1] - lp[i][1]) < 50) { const sg = dx >= 0 ? 1 : -1; lp[i][0] -= sg * need / 2; lp[j][0] += sg * need / 2; }
+  }
   for (const s2 of d.spaces) {
-    const [x0, y] = P((s2.x0 + s2.x1) / 2, (s2.y0 + s2.y1) / 2, 0), x = Math.max(66, Math.min(W - 66, x0));
+    const [x, y] = lp[s2.id];
     const mine = rd.m.fill[s2.id], full = s2.id === fullSp, room = s2.id === roomSp;
     if (full || room) { c.save(); c.strokeStyle = full ? skin.ui['--bad'] : skin.ui['--good']; c.lineWidth = 3; c.setLineDash(full ? [] : [6, 4]);
       c.beginPath(); c.ellipse(x, y + 4, 56, 30, 0, 0, 7); c.stroke(); c.restore(); }
     label(Wd().space[s2.kind], x, y - 14, full ? skin.ui['--bad'] : skin.ui['--good'], 13);
-    label(`You ${mine} / ${s2.cap}${full ? ' full' : ''}`, x, y + 3, full ? skin.ui['--bad'] : '#1d232b', 11.5, 750);
+    label(`You ${mine}/${s2.cap}${full ? ' full' : ''}`, x, y + 3, full ? skin.ui['--bad'] : '#1d232b', 11.5, 750);
     label(room ? `Ideal ${rd.m.idealFill[s2.id]} · room` : `Ideal ${rd.m.idealFill[s2.id]}`, x, y + 18, skin.ui['--good'], 10.5, 700);
     if (full) markers.push({ kind: 'full', space: s2.id, x, y });
     if (room) markers.push({ kind: 'room', space: s2.id, x, y });
