@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
-## [0.4.0] — 2026-12-17
+## [0.4.0] — 2026-12-17 (merge `3324537`)
 Owner playtest P032: "the dispatch and the route planning must also show the
 correct, ideal route ... pointing at what they should've done", and Spot gave
 no chance to reach 100%. Design: `docs/design-ideal-debrief.md`.
