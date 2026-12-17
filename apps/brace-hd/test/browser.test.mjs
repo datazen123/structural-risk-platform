@@ -329,7 +329,8 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       await page.tap('[data-try="0"]');
       for (const nid of x.best.slice(1)) { const [px, py] = await page.evaluate((n) => window.__brace.nodeXY(n), nid); await page.touchscreen.tap(px, py); }
       await page.waitForFunction(() => window.__brace.routeDebrief().hoods[0].tryIdeal);
-      await page.waitForFunction(() => /Ideal route!/.test(document.querySelector('#rpoint b')?.textContent || ''));
+      // P033: the new route replays first, then the result is named
+      await page.waitForFunction(() => /Same as ideal|As good as ideal/.test(document.querySelector('#rpoint b')?.textContent || ''), null, { timeout: 20000 });
       while (await page.evaluate(() => { const r = window.__brace.routeDebrief(); return r.i < r.cards - 1; })) await page.tap('#rnext');
       await page.tap('#rgo');
       assert.equal(await stage(page), 'triage');
@@ -390,6 +391,68 @@ test('HD: Spot time-up offers +30 s / Keep looking / Show me / End round; Show m
     assert.equal(R.why, 'complete'); assert.equal(R.st.found, R.st.total);
     assert.ok(await page.$('#resultbox .ring'));
     assert.match(await page.textContent('#resultbox h2'), /100%/);
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});
+
+// ---------------------------------------------------------------- brace-hd 0.4.0 (P033): a fair, self-explanatory reveal in 3D
+async function hdToQuake(page) {
+  await page.tap('#begin');
+  await page.tap('#mbtn'); await page.tap('#skipblock'); await page.tap('#resnext');
+  await page.tap('#ack');
+  const ids = await page.evaluate(() => { const g = window.__brace.game(), sc = g.truthScores();
+    return g.d.buildings.filter((b) => b.use !== 'hospital').sort((a, b) => sc[b.id].score - sc[a.id].score).slice(0, 3).map((b) => b.id); });
+  for (const bid of ids) {
+    await page.evaluate((b) => window.__brace.focus(b), bid);
+    await page.waitForTimeout(150);
+    const [x, y] = await page.evaluate((b) => window.__brace.buildingXY(b), bid);
+    await page.touchscreen.tap(x, y);
+    if (await page.$('#brace')) await page.tap('#brace');
+  }
+  await page.tap('#quake');
+  await page.waitForFunction(() => !!window.__brace.reveal(), null, { timeout: 30000, polling: 300 });
+  await page.waitForFunction(() => window.__brace.settled(), null, { timeout: 30000, polling: 300 });
+}
+test('HD 390x844: reveal marks, legend, leader lines (remembered), meter, before views rendered in 3D, good call (P033)', { skip }, async () => {
+  const { ctx, page, errors } = await open(390, 844, base + '?seed=777');
+  try {
+    await hdToQuake(page);
+    const rv = await page.evaluate(() => window.__brace.reveal());
+    const mk = await page.evaluate(() => window.__brace.markers());
+    assert.ok(mk.some((m) => m.kind === 'failed' && m.style === 'ring'));
+    for (const m of mk.filter((x) => x.kind === 'closed')) assert.equal(m.icon, 'barrier');
+    await page.waitForSelector('#rlegend', { timeout: 6000 });
+    await wordCheck(page, 'legend');
+    await page.tap('#lgot');
+    await page.waitForFunction((n) => window.__brace.markers().filter((m) => m.kind === 'link').length === n, rv.failed.length + rv.held.length, { timeout: 5000, polling: 200 });
+    await page.tap('#reveal [data-links]');
+    assert.equal(await page.evaluate(() => localStorage.getItem('brace.pref.links')), '0');
+    await page.waitForFunction(() => window.__brace.markers().filter((m) => m.kind === 'link').length === 0, null, { polling: 200 });
+    await page.tap('#reveal [data-links]');
+    await minTarget(page, '#reveal button, #rcmp button');
+    await page.tap('#rnext');
+    await page.waitForFunction(() => window.__brace.settled(), null, { polling: 300 });
+    assert.match(await page.$eval('#reveal .rcard.on .rzl', (e) => e.textContent), /Flag 60/);
+    const btn = await page.$('#reveal .rcard.on [data-before]');
+    if (btn) {
+      await btn.tap();
+      await page.waitForSelector('#bsheet');
+      const n = await page.$$eval('#bsheet canvas', (e) => e.length);
+      assert.ok(n >= 2 && n <= 3);
+      assert.ok(await page.$eval('#bsheet canvas', (c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; const v = new Set(); for (let i = 0; i < d.length; i += 400) v.add(d[i] >> 4); return v.size > 3; }), 'the 3D view is drawn');
+      assert.ok(await page.$$eval('#bsheet .bc2', (e) => e.length) >= 1);
+      await wordCheck(page, 'before views');
+      await page.tap('#bdone');
+      // the live scene is back: rubble still there
+      assert.ok(await page.evaluate(() => window.__braceHD.world().post.visible));
+    }
+    while (await page.evaluate(() => { const r = window.__brace.reveal(); return r.i < r.cards - 1; })) await page.tap('#rnext');
+    if (await page.evaluate(() => window.__brace.game().summary().braced.some((b) => window.__brace.game().truthScores()[b].score >= 60))) assert.ok(await page.$('#reveal .rcard.on .bc.high'));
+    await wordCheck(page, 'held card');
+    // version string in Settings
+    await page.tap('#mbtn');
+    assert.match(await page.textContent('#buildv'), /^brace-hd 0\.4\.0 \(sim 0\.5\.0\)$/);
+    await page.tap('#settings [data-close]');
     assert.deepEqual(errors, []);
   } finally { await ctx.close(); }
 });

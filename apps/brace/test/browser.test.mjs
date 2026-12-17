@@ -95,7 +95,7 @@ async function checkReveal(page, h) {
   assert.ok(rv.deckTop >= h * 0.55, `the deck covers at most 45% (top at ${rv.deckTop})`);
   for (const m of mk) assert.ok(m.y < rv.deckTop && m.y > 0, `${m.kind} marker at y ${m.y} hidden under the deck`);
   assert.ok(!(await page.textContent('#status')).match(/\b0 /), 'no zero counts in the header');
-  await page.waitForFunction(() => /failed|Nothing/.test(document.getElementById('live').textContent), null, { timeout: 3000 });
+  await page.waitForFunction(() => /failed|Nothing/i.test(document.getElementById('live').textContent), null, { timeout: 3000 });
   assert.equal(await page.isVisible('#result'), false, 'no modal over the map');
   return rv;
 }
@@ -510,7 +510,10 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       await page.waitForFunction(() => window.__brace.settled());
       const fm = await page.evaluate((b) => window.__brace.markers().find((m) => m.kind === 'failed' && m.bid === b), rv.failed[0]);
       const [bx, by] = await page.evaluate((b) => window.__brace.buildingXY(b), rv.failed[0]);
+      // on the overview a first tap links the building to its cell (P033), a second opens its card
       void fm; await page.touchscreen.tap(bx, by + 6);
+      await page.waitForFunction(() => window.__brace.markers().some((m) => m.kind === 'link' && m.on), null, { timeout: 2000 });
+      await page.touchscreen.tap(bx, by + 6);
       await page.waitForFunction((b) => window.__brace.reveal().bid === b, rv.failed[0], { timeout: 2000 });
       // compare: before shows the map as the player knew it (no rubble markers)
       await page.tap('[data-m="before"]');
@@ -594,15 +597,16 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       const deckTop = await page.$eval('#rdeck', (e) => e.getBoundingClientRect().top);
       assert.ok(ptr.y < deckTop && deckTop >= h * 0.55, 'pointer above the deck; the deck uses at most 45%');
       assert.ok(await page.$('#rpoint .hr'), 'the hand pulses');
-      assert.match(await page.textContent('#rpoint b'), /Turn here|Narrow = slow|Space full/);
+      assert.match(await page.textContent('#rpoint b'), /Turn here|Narrow = slow| full$/);
       await wordCheck(page, 'route debrief card');
       // try again, following the glow, until it is ideal
       await page.tap('[data-try="0"]');
       assert.equal(await page.evaluate(() => window.__brace.routeDebrief().drawing), 0);
       await tapNodes(page, x.best.slice(1));
       await page.waitForFunction(() => window.__brace.routeDebrief().hoods[0].tryIdeal);
-      assert.match(await page.textContent('#rdeck .rcard.on .cue'), /Ideal route!/);
-      await page.waitForFunction(() => /Ideal route!/.test(document.querySelector('#rpoint b')?.textContent || ''));
+      // the new route replays (people flow), then the bar grows and the result is named (P033)
+      await page.waitForFunction(() => /Same as ideal/.test(document.querySelector('#rdeck .rcard.on .cue')?.textContent || ''), null, { timeout: 8000 });
+      await page.waitForFunction(() => /Same as ideal/.test(document.querySelector('#rpoint b')?.textContent || ''));
       // neighbourhood 2 had no route: "Start here" at its meeting point
       await page.tap('#rnext'); await page.tap('#rnext');
       const x2 = (await page.evaluate(() => window.__brace.routeDebrief())).hoods[2];
@@ -772,6 +776,137 @@ test('route debrief under reduced motion: static ghost and hand', { skip: !pw &&
     await page.waitForSelector('#rpoint', { state: 'attached' });
     assert.equal(await page.$eval('#rpoint svg', (e) => getComputedStyle(e).animationName), 'none');
     assert.equal(await page.$eval('#rpoint .hr', (e) => getComputedStyle(e).animationName), 'none');
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});
+
+// ---------------------------------------------------------------- v0.5.0: a fair, self-explanatory reveal (P033)
+for (const [w, h] of [[390, 844], [360, 800]]) {
+  test(`${w}x${h}: reveal marks explain themselves (legend once, ? again); leader lines and their remembered toggle; before views; good-call badge`, { skip: !pw && 'playwright not installed' }, async () => {
+    const { ctx, page, errors } = await open(w, h, base + '?seed=777');
+    try {
+      await toQuake(page, 3);
+      const rv = await checkReveal(page, h);
+      const mk = await page.evaluate(() => window.__brace.markers());
+      // distinct markers: the failed building is a ring, a closed street a barrier
+      for (const m of mk.filter((x) => x.kind === 'failed')) assert.equal(m.style, 'ring');
+      for (const m of mk.filter((x) => x.kind === 'closed')) assert.equal(m.icon, 'barrier');
+      // the legend: one tag per marker kind on screen, shown once, then on "?"
+      await page.waitForSelector('#rlegend', { timeout: 4000 });
+      const kinds = [...new Set(mk.map((m) => m.kind).filter((k) => ['failed', 'closed', 'held'].includes(k)))].sort();
+      assert.deepEqual((await page.$$eval('#rlegend .lt', (e) => e.map((x) => x.dataset.kind))).sort(), kinds);
+      await wordCheck(page, 'legend');
+      await page.tap('#lgot');
+      assert.equal(await page.$('#rlegend'), null);
+      assert.match(await page.evaluate(() => localStorage.getItem('brace.pref.legend')), /failed/);
+      await page.tap('#rkey');
+      assert.ok(await page.$('#rlegend .lt'), '"?" shows the legend again');
+      await page.tap('#lgot');
+      // leader lines: on by default, one per braced or failed building on screen
+      const links = await page.evaluate(() => window.__brace.markers().filter((m) => m.kind === 'link'));
+      assert.deepEqual(links.map((l) => l.bid).sort((a, b) => a - b), [...rv.failed, ...rv.held].sort((a, b) => a - b));
+      assert.equal(await page.$$eval('.rlinks path[data-bid]', (e) => e.length), links.length);
+      // tapping a plain cell links it (and only it is "on")
+      const cell = await page.$('#reveal .rcard.on .cells i:not(.f):not(.h)');
+      const cb = +(await cell.getAttribute('data-bid'));
+      await cell.tap();
+      await page.waitForFunction((b) => window.__brace.markers().some((m) => m.kind === 'link' && m.on && m.bid === b), cb);
+      assert.ok(await page.$(`#reveal .cells [data-bid="${cb}"].on`), 'the cell is highlighted');
+      // toggle off: only the picked building keeps its line; the choice is remembered
+      await page.tap('#reveal [data-links]');
+      await page.waitForFunction(() => window.__brace.markers().filter((m) => m.kind === 'link').length === 1);
+      assert.equal(await page.evaluate(() => localStorage.getItem('brace.pref.links')), '0');
+      await minTarget(page, '#reveal button, #rcmp button');
+      assert.equal(await overflow(page), 0);
+      // the failed card: risk meter with the flag line, NEW / ? chips, and the line opens the before views
+      await page.tap('#rnext');
+      await page.waitForFunction(() => window.__brace.settled());
+      const card = await page.$('#reveal .rcard.on');
+      assert.ok(await card.$('.rmeter .rzone'), 'band zones under the meter');
+      assert.match(await card.$eval('.rzl', (e) => e.textContent), /Flag 60/);
+      assert.match(await card.$eval('.rnum', (e) => e.textContent), /^\d+\/100$/);
+      const b = await page.evaluate((bid) => window.__brace.game().summary() && (() => { const g = window.__brace.game(); return g.d.features.filter((f) => f.bid === bid).map((f) => ({ fid: f.id, spotted: g.found.has(f.id), cls: f.cls })); })(), rv.failed[0]);
+      const unseen = b.filter((f) => !f.spotted).length;
+      if (unseen) {
+        await page.tap('#reveal .rcard.on [data-before]');
+        await page.waitForSelector('#bsheet');
+        const n = await page.$$eval('#bsheet canvas', (e) => e.length);
+        assert.ok(n >= 2 && n <= 3, `${n} views`);
+        assert.ok(await page.$$eval('#bsheet .bc2', (e) => e.length) >= 1, 'a missed feature is circled');
+        assert.equal(await page.$$eval('#bsheet .brows > div', (e) => e.length), unseen);
+        await wordCheck(page, 'before views');
+        await minTarget(page, '#bsheet button');
+        // the views are drawn, not blank
+        assert.ok(await page.$eval('#bsheet canvas', (c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let v = new Set(); for (let i = 0; i < d.length; i += 400) v.add(d[i] >> 4); return v.size > 3; }));
+        await page.tap('#bdone');
+        assert.equal(await page.$('#bsheet'), null);
+      }
+      // the braced card: each building marked by its true band; a high one is a good call
+      while (await page.evaluate(() => { const r = window.__brace.reveal(); return r.i < r.cards - 1; })) await page.tap('#rnext');
+      const held = await page.evaluate(() => window.__brace.game().summary().braced.map((bid) => window.__brace.game().truthScores()[bid].score));
+      if (held.some((s) => s >= 60)) assert.ok(await page.$('#reveal .rcard.on .bc.high'), 'Good call badge');
+      await wordCheck(page, 'held card');
+      // the "Show links" choice holds in a new game
+      const p2 = await ctx.newPage();
+      await p2.goto(base + '?seed=777'); await p2.waitForFunction(() => window.__brace && window.__brace.game());
+      await toQuake(p2, 1);
+      await p2.waitForSelector('#reveal [data-links]');
+      assert.equal(await p2.getAttribute('#reveal [data-links]', 'aria-pressed'), 'false');
+      await p2.close();
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+}
+test('dispatch "Here": tapping the hand moves the token, the You bar follows, the first score stands (P033)', { skip: !pw && 'playwright not installed' }, async () => {
+  const { ctx, page, errors } = await open(390, 844, base + '?seed=777');
+  try {
+    await toRouteDebrief(page);
+    await page.tap('#rgo');
+    const n = await page.evaluate(() => window.__brace.game().sc.tokens.length);
+    for (let i = 0; i < n; i++) {
+      if (i % 4 === 3) continue;
+      const k = await page.evaluate((i) => { const g = window.__brace.game(); for (let k = g.sc.dests.length - 1; k >= 0; k--) if (g.check(i, k).ok) return k; return -1; }, i);
+      if (k < 0) continue;
+      const chip = await page.evaluateHandle((i) => { const t = window.__brace.game().sc.tokens[i]; return [...document.querySelectorAll('#yard [data-tok]')].find((e) => { const u = window.__brace.game().sc.tokens[+e.dataset.tok]; return u.kind + u.type === t.kind + t.type; }); }, i);
+      if (!chip.asElement()) continue;
+      await chip.asElement().tap(); await page.tap(`[data-dest="${k}"] .h`);
+    }
+    await page.tap('#dispatch');
+    const dd = await page.evaluate(() => window.__brace.dispatchDebrief());
+    await page.waitForSelector('#dpoint', { state: 'attached' });
+    assert.match(await page.textContent('#dpoint b'), /Tap/);
+    const first = await page.evaluate(() => window.__brace.game().triage.score);
+    await page.tap('#dpoint b');
+    await page.waitForFunction(() => window.__brace.dispatchDebrief().fixed.length === 1);
+    await page.waitForFunction((n) => document.querySelectorAll('.darrow').length === n, dd.moves.length - 1, { timeout: 3000 });
+    assert.ok(await page.evaluate(() => window.__brace.game().debriefs.some((x) => x.what === 5)), 'logged');
+    // every misplaced pin, tapped, goes home; the plan then scores the best
+    for (let k = 0; k < dd.moves.length; k++) { const el = await page.$('.pin[data-move]'); if (!el) break; await el.tap(); }
+    assert.equal(await page.evaluate(() => window.__brace.dispatchDebrief().fixed.length), dd.moves.length);
+    assert.match(await page.textContent('#status'), new RegExp(`You ${dd.best} → Best ${dd.best}`));
+    assert.equal(await page.evaluate(() => window.__brace.game().triage.score), first, 'the first score stands');
+    await wordCheck(page, 'dispatch after Here');
+    // the arrows follow the remembered "Show links" choice
+    await page.evaluate(() => localStorage.setItem('brace.pref.links', '1'));
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});
+test('Copy my last game: JSON with the build, rounds and taught types, and a log that decodes (P033)', { skip: !pw && 'playwright not installed' }, async () => {
+  const { ctx, page, errors } = await open(390, 844, base + '?seed=777');
+  try {
+    await toQuake(page, 3);
+    await page.waitForFunction(() => window.__brace.reveal() && window.__brace.reveal().shown);
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+    await page.tap('#mbtn'); await page.tap('#copylog');
+    await page.waitForSelector('#exportsheet:not([hidden])');
+    const j = JSON.parse(await page.inputValue('#exporttext'));
+    assert.equal(j.kind, 'brace.game.v1');
+    assert.match(j.build, /^brace 0\.5\.0/);
+    assert.deepEqual(j.rounds[0].taught, ['vertical_irregularity.soft_storey']);
+    assert.deepEqual(j.taughtAtQuake, ['vertical_irregularity.soft_storey']);
+    assert.ok(j.log && j.log.length > 10);
+    const { decode, fromB64 } = await import('../src/tele.js');
+    assert.equal(decode(fromB64(j.log)).head.ver, 4);
     assert.deepEqual(errors, []);
   } finally { await ctx.close(); }
 });

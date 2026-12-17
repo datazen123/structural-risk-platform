@@ -13,6 +13,7 @@ import { routeValid, simulate, idealRoutes } from './evac.js';
 import { scenario, canPlace, evaluate, solve } from './triage.js';
 import { EV, encode, decode } from './tele.js';
 import { planRound, fromRoundBytes, roundSeed, listOf } from './adapt.js';
+import { taughtMask, revealModel } from './reveal.js';
 
 export const SPOT_SECONDS = 90;
 export const BRACES = 3;
@@ -188,7 +189,8 @@ export class Game {
       }
       case EV.DEBRIEF: {
         const what = ev[2], i = ev[3];
-        if (what > 4 || (what <= 1 && !this.evac) || (what >= 2 && !this.triage)) return null;
+        // what 5 (log v4, P033): the player moved a misplaced token to its place in the debrief ("Here")
+        if (what > 5 || (what <= 1 && !this.evac) || (what >= 2 && !this.triage) || (what === 5 && (!this.best || i >= this.sc.tokens.length))) return null;
         const v = { t, what, i };
         this.debriefs.push(v);
         return v;
@@ -269,11 +271,21 @@ export class Game {
   summary() {
     const s = this.spotStats();
     const out = { seed: this.seed, hazard: this.hazard, stage: this.stage, spot: s,
-      rounds: this.rounds.map((R) => ({ level: R.cfg.level, cats: R.cfg.cats, targets: R.targets, why: R.why, hints: R.hints.length, ...(R.ext.length ? { ext: R.ext.map((e) => e.mode) } : {}) })),
+      // per round: the types asked (cats), new this round (news) and taught so far (taught), as bitmasks by class id
+      rounds: this.rounds.map((R) => ({ level: R.cfg.level, cats: R.cfg.cats, news: R.cfg.news,
+        taught: (this.rounds[0].skill.intro | this.rounds.slice(0, R.i + 1).reduce((m, x) => m | x.cfg.cats | x.cfg.news, 0)) & 31,
+        targets: R.targets, found: R.targets.filter((f) => this.labels.some((l) => l.round === R.i && l.result === 'hit' && l.fid === f)).length,
+        why: R.why, hints: R.hints.length, ...(R.ext.length ? { ext: R.ext.map((e) => e.mode) } : {}) })),
       braced: [...this.braced].sort((a, b) => a - b), events: this.log.length };
     if (this.views.length) out.views = this.views.map((v) => v.bid);
-    if (this.outcome) out.hazardResult = { collapsed: [...this.outcome.collapsed].sort((a, b) => a - b),
-      blocked: [...this.outcome.blocked].sort((a, b) => a - b) };
+    if (this.outcome) {
+      out.hazardResult = { collapsed: [...this.outcome.collapsed].sort((a, b) => a - b),
+        blocked: [...this.outcome.blocked].sort((a, b) => a - b) };
+      // P033: what the player had been taught, and what this outcome queued for teaching next
+      const m = revealModel(this);
+      out.taught = taughtMask(this);
+      if (m.teach) out.teachNext = m.teach;
+    }
     if (this.evac) out.evac = this.evac;
     if (this.triage) out.triage = { score: this.triage.score, best: this.best.score, ...(this.dispatches.length > 1 ? { first: this.dispatches[0].score, attempts: this.dispatches.map((x) => x.score) } : {}) };
     if (this.tries.length) out.tries = this.tries.map((x) => ({ hood: x.hood, evac: x.evac, hoodEvac: x.hoodEvac }));

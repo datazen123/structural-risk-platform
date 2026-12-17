@@ -40,6 +40,60 @@ export function fitCam(d, aspect, pitch, yaw, margin = 0.04, pad = 20) {
   return { tx, ty, yaw, pitch, dist: hi };
 }
 
+/**
+ * A closed street (P033): a small striped road barrier, so it never reads as
+ * the failed-building ✕. Shared by both clients' 2D layers. s: scale (1 = 22 px wide).
+ * @param {CanvasRenderingContext2D} ctx
+ */
+export function drawBarrier(ctx, x, y, s = 1, col = '#b42318') {
+  const w = 22 * s, h = 9 * s;
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.fillRect(x - w / 2 + 1, y - h / 2 + 2, w, h);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(x - w * 0.32, y + h / 2); ctx.lineTo(x - w * 0.32, y + h / 2 + 5 * s); ctx.moveTo(x + w * 0.32, y + h / 2); ctx.lineTo(x + w * 0.32, y + h / 2 + 5 * s); ctx.stroke();
+  ctx.beginPath(); ctx.rect(x - w / 2, y - h / 2, w, h); ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.save(); ctx.clip();
+  ctx.fillStyle = col;
+  for (let k = -3; k < 6; k++) { const x0 = x - w / 2 + k * 6 * s; ctx.beginPath(); ctx.moveTo(x0, y + h / 2); ctx.lineTo(x0 + 3 * s, y + h / 2); ctx.lineTo(x0 + 3 * s + h, y - h / 2); ctx.lineTo(x0 + h, y - h / 2); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+  ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+  ctx.restore();
+}
+/**
+ * A failed building (P033): a large red ring around a ✕ pin. The focused one
+ * pulses slowly (2.4 s), red and white trading places, so it reads apart from
+ * the feature icons' faster pulse. Steady when t is null (reduced motion).
+ * @param {CanvasRenderingContext2D} ctx @param {number|null} t seconds, or null for no motion
+ */
+export function drawFailMark(ctx, x, y, focus, t, col = '#b42318', font = 'system-ui') {
+  const k = focus && t != null ? 0.5 - 0.5 * Math.cos((t * Math.PI * 2) / 2.4) : 0;
+  ctx.save();
+  if (focus) {
+    const r = 19 + 12 * (t != null ? (t / 2.4) % 1 : 0.4);
+    ctx.globalAlpha = t != null ? 1 - ((t / 2.4) % 1) : 0.8;
+    ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.beginPath(); ctx.arc(x, y + 2, 17, 0, 7); ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, 16, 0, 7); ctx.stroke();
+  ctx.lineWidth = 3; ctx.strokeStyle = col; ctx.beginPath(); ctx.arc(x, y, 16, 0, 7); ctx.stroke();
+  const fill = k > 0.5 ? '#fff' : col, ink = k > 0.5 ? col : '#fff';
+  ctx.fillStyle = fill; ctx.strokeStyle = k > 0.5 ? col : '#fff'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = ink; ctx.font = `900 13px ${font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('✕', x, y + 0.5);
+  ctx.restore();
+}
+/** A slow attention pulse around a pin (P033: braced and failed buildings on
+ *  the overview). Steady ring when t is null. */
+export function drawPulse(ctx, x, y, col, t, r0 = 14) {
+  ctx.save();
+  const k = t != null ? (t / 1.8) % 1 : 0.35;
+  ctx.globalAlpha = t != null ? 0.85 * (1 - k) : 0.6;
+  ctx.strokeStyle = col; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(x, y, r0 + 14 * k, 0, 7); ctx.stroke();
+  ctx.restore();
+}
+
 export class View {
   /** @param {HTMLCanvasElement} cv */
   constructor(cv) {
@@ -152,11 +206,7 @@ export class View {
     const a = this.d0(ed.a), b = this.d0(ed.b);
     const [x, y, Z] = this.P((a.x + b.x) / 2, (a.y + b.y) / 2, 0.5);
     if (Z <= NEAR) return;
-    const r = Math.max(7, Math.min(13, 900 / Z * 0.9)), ctx = this.ctx;
-    ctx.fillStyle = Wd.blocked; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(x - r * 0.45, y - r * 0.45); ctx.lineTo(x + r * 0.45, y + r * 0.45);
-    ctx.moveTo(x + r * 0.45, y - r * 0.45); ctx.lineTo(x - r * 0.45, y + r * 0.45); ctx.stroke();
+    drawBarrier(this.ctx, x, y, Math.max(0.75, Math.min(1.1, 900 / Z * 0.075)), Wd.blocked);
   }
   #trees(k, Wd, n) {
     const ctx = this.ctx;
