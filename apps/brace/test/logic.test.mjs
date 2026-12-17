@@ -16,7 +16,7 @@ import { newSkill, nextRoundConfig, updateSkill, planRound, roundBytes, fromRoun
   loadSkill, saveSkill, firstTimerSeconds, listOf, INTRO_ORDER, LEVELS, showCam, EVIDENCE, queueTeach, beforeCams, maskOf } from '../src/adapt.js';
 import { session } from './players.mjs';
 import { revealModel, cardLine, HELD_CARD, OVERVIEW_CARD, taughtMask, teachMask, REASON, BRACE_CALL } from '../src/reveal.js';
-import { routeDebrief, triageDebrief, divergence, CUE } from '../src/debrief.js';
+import { routeDebrief, triageDebrief, divergence, nextFix, CUE } from '../src/debrief.js';
 import { quantTap } from '../src/cam.js';
 
 const SEEDS = Array.from({ length: 60 }, (_, i) => (i * 2654435761) >>> 0);
@@ -818,4 +818,17 @@ test('dispatch "Here": DEBRIEF what 5 is logged as practice and never changes th
   assert.equal(JSON.stringify(g.triage), before);
   assert.equal(g.apply([EV.DEBRIEF, 901, 6, 0]), null);
   assert.deepEqual(replay(g.bytes()).summary(), g.summary());
+  // nextFix visits every move once, best gain first; all moved = the best plan
+  let tested = 0;
+  for (const s of SEEDS.slice(0, 20)) {
+    const h = playRandom(s);
+    if (h.stage !== 'done') continue;
+    const m = triageDebrief(h), fixed = new Set();
+    for (let k = nextFix(h.sc, h.assign, m.moves, fixed); k >= 0; k = nextFix(h.sc, h.assign, m.moves, fixed)) { assert.ok(!fixed.has(k)); fixed.add(k); }
+    assert.equal(fixed.size, m.moves.length);
+    const plan = h.assign.slice(); for (const x of m.moves) plan[x.tok] = x.to;
+    assert.equal(evaluate(h.sc, plan).score, m.best);
+    tested++;
+  }
+  assert.ok(tested > 5);
 });

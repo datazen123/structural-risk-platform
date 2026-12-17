@@ -55,6 +55,25 @@ export function decode(b) {
   }
   return { head, events };
 }
+/**
+ * "Copy my last game" (P033: "confirm this in the logs"): everything needed to
+ * check what a play taught and what the reveal showed, as JSON. Decode it
+ * offline with scripts/brace-log-inspect.mjs. No personal data: a seed, the
+ * event log, the skill estimate.
+ * @param {{summary:any, log:string, at?:string, build?:string}|null} last @param {any} skill @param {string} build
+ */
+export function gameDump(last, skill, build) {
+  const names = (m) => CLASSES.filter((c) => (m | 0) & (1 << c.id)).map((c) => c.key);
+  const s = last && last.summary;
+  return {
+    kind: 'brace.game.v1', build, savedBuild: (last && last.build) || null, savedAt: (last && last.at) || null,
+    rounds: s && s.rounds ? s.rounds.map((r, i) => ({ round: i + 1, level: r.level, asked: names(r.cats), new: names(r.news), taught: names(r.taught ?? r.cats), targets: r.targets.length, found: r.found ?? null, why: r.why })) : [],
+    taughtAtQuake: s && s.taught != null ? names(s.taught) : null, teachNext: s && s.teachNext ? names(s.teachNext) : [],
+    skill: skill ? { ...skill, taught: names(skill.intro), queued: names(skill.due) } : null,
+    summary: s || null, log: (last && last.log) || null,
+    decode: 'node scripts/brace-log-inspect.mjs <this file>'
+  };
+}
 export const toB64 = (u8) => { let s = ''; for (const c of u8) s += String.fromCharCode(c); return btoa(s); };
 export const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 

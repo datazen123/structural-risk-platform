@@ -9,12 +9,12 @@
 //                       exact list of groups/trucks that should have gone elsewhere
 import { edgeBetween } from './district.js';
 import { simulate } from './evac.js';
-import { REQUIRES } from './triage.js';
+import { REQUIRES, evaluate } from './triage.js';
 
 /** Cue at the divergence point. Labels are short on purpose (ux-principles.md). */
 export const CUE = {
   ideal: 'Ideal route!', good: 'As good as ideal', start: 'Start here',
-  turn: 'Turn here', narrow: 'Narrow = slow', full: 'Space full'
+  turn: 'Turn here', narrow: 'Narrow = slow', full: 'Space full', same: 'Same as ideal'
 };
 
 export const sameRoute = (a, b) => !!a && !!b && a.space === b.space && a.nodes.length === b.nodes.length && a.nodes.every((n, i) => n === b.nodes[i]);
@@ -98,4 +98,25 @@ export function triageDebrief(g) {
       need: t.kind === 'truck' ? t.type : (REQUIRES[t.type] || null), pts: row.pts });
   });
   return { you: g.triage.score, best: best.score, moves, assign: best.assign.slice() };
+}
+
+/**
+ * Dispatch "Here" (P033): after the player moves one misplaced token in the
+ * debrief, which one to point at next: the unmoved one that raises the score
+ * most with the moves made so far (ties: list order), so every tap shows
+ * progress where it can. -1 when all are moved.
+ * @param {any} sc @param {number[]} assign the player's plan @param {{tok:number,to:number}[]} moves @param {Set<number>} fixed
+ */
+export function nextFix(sc, assign, moves, fixed) {
+  const plan = assign.slice();
+  for (const k of fixed) plan[moves[k].tok] = moves[k].to;
+  const now = evaluate(sc, plan).score;
+  let best = -1, gain = -Infinity;
+  moves.forEach((x, k) => {
+    if (fixed.has(k)) return;
+    const p = plan.slice(); p[x.tok] = x.to;
+    const g = evaluate(sc, p).score - now;
+    if (g > gain) { gain = g; best = k; }
+  });
+  return best;
 }

@@ -181,7 +181,7 @@ export function beforeCams(d, bid, aspect) {
   const b = d.buildings[bid], tx = (b.x0 + b.x1) / 2, ty = (b.y0 + b.y1) / 2;
   const R = Math.max(14, Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2 + 6);
   const y0 = b.front === 'n' ? Math.PI : 0;
-  return [[y0, 0.55], [y0 + 0.85, 0.75], [y0 - 0.6, 1.15]].map(([yaw, pitch]) => {
+  return [[y0, 0.8], [y0 + 0.85, 0.95], [y0 - 0.6, 1.25]].map(([yaw, pitch]) => {
     const c = frameCam({ tx, ty, yaw: Math.round(yaw * 1000) / 1000, R }, aspect, pitch, 0.04);
     return { ...c, dist: Math.max(30, c.dist) };
   });

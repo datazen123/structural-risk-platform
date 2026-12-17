@@ -159,13 +159,17 @@ const deckCSS = `
 .reveal .sayb{display:flex;align-items:center;gap:6px;width:100%;min-height:44px;margin-top:6px;padding:4px 10px 4px 12px;border-radius:12px;
   background:var(--chip,#fff);border:1.5px solid var(--line,#ddd);box-shadow:0 1px 2px rgba(0,0,0,.08);text-align:left;color:var(--ink,#222)}
 .reveal .sayb .ey{margin-left:auto;display:inline-flex;align-items:center;gap:3px;color:var(--accent,#c2410c);font-weight:800;font-size:12.5px;flex:none}
-.reveal .rh .lchip{margin-left:auto;min-height:44px;min-width:44px;padding:0 10px;border-radius:999px;border:1.5px solid var(--line,#ddd);background:var(--chip,#fff);
+.lchip{min-height:44px;min-width:44px;padding:0 10px;border-radius:999px;border:1.5px solid var(--line,#ddd);background:var(--chip,#fff);
   font-size:12px;font-weight:750;color:var(--ink2,#555);display:inline-flex;align-items:center;gap:5px;flex:none}
-.reveal .rh .lchip[aria-pressed=true]{border-color:var(--ink,#222);color:var(--ink,#222)}
-.reveal .rh .lchip i{width:22px;height:12px;border-radius:999px;background:var(--line,#ddd);position:relative;flex:none}
-.reveal .rh .lchip i::after{content:'';position:absolute;top:2px;left:2px;width:8px;height:8px;border-radius:50%;background:#fff;transition:left .15s}
-.reveal .rh .lchip[aria-pressed=true] i{background:var(--good,#2f7d5b)} .reveal .rh .lchip[aria-pressed=true] i::after{left:12px}
-.reveal .rh .lchip+.rk{margin-left:6px}
+.lchip[aria-pressed=true]{border-color:var(--ink,#222);color:var(--ink,#222)}
+.lchip i{width:22px;height:12px;border-radius:999px;background:var(--line,#ddd);position:relative;flex:none}
+.lchip i::after{content:'';position:absolute;top:2px;left:2px;width:8px;height:8px;border-radius:50%;background:#fff;transition:left .15s}
+.lchip[aria-pressed=true] i{background:var(--good,#2f7d5b)} .lchip[aria-pressed=true] i::after{left:12px}
+.reveal .rrow .lchip{flex:none}
+.drow .lchip{margin-left:auto}
+.hand.act .hd2,.hand.act svg,.hand.act b{pointer-events:auto;cursor:pointer}
+.hand.act .hd2{background:color-mix(in srgb,var(--c,#f59e0b) 30%,transparent)}
+.barr{display:inline-block;width:20px;height:9px;vertical-align:-1px;border:1.5px solid var(--bad,#b42318);border-radius:2px;background:repeating-linear-gradient(135deg,var(--bad,#b42318) 0 3px,#fff 3px 6px)}
 .reveal .rbands .cells{gap:3px}
 .reveal .rbands .cells i{width:13px;height:13px;border-radius:3px;cursor:pointer;transition:transform .12s}
 .reveal .rbands .cells i.on{transform:scale(1.45);box-shadow:0 0 0 2px var(--panel,#fff),0 0 0 4px var(--ink,#222);z-index:1;position:relative}
@@ -175,14 +179,15 @@ const deckCSS = `
 .reveal .rheld .bc{display:inline-flex;align-items:center;gap:3px;margin-top:3px;font-size:11px;font-weight:800;padding:1px 6px;border-radius:999px;white-space:nowrap}
 .reveal .rheld .bc.high{background:var(--good,#2f7d5b);color:#fff} .reveal .rheld .bc.moderate{background:color-mix(in srgb,var(--good,#2f7d5b) 16%,var(--panel,#fff));color:var(--good,#2f7d5b)}
 .reveal .rheld .bc.low{background:var(--panel2,#f3f3f3);color:var(--ink3,#888)}
-.reveal .rheld .hi{box-shadow:inset 0 0 0 2px var(--good,#2f7d5b)}
-.reveal .rheld .star{position:absolute;right:-5px;top:-7px;width:20px;height:20px;border-radius:50%;background:#f5b301;color:#fff;font-size:12px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #fff}
+.reveal .rheld .gc{box-shadow:inset 0 0 0 2px var(--good,#2f7d5b)}
+.reveal .rheld .star{position:absolute;left:-6px;top:-8px;width:20px;height:20px;border-radius:50%;background:#f5b301;color:#fff;font-size:12px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #fff}
 .deckconf{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:6}
 .deckconf i{position:absolute;width:7px;height:10px;border-radius:2px;animation:deckconf 1s cubic-bezier(.2,.7,.4,1) forwards}
 @keyframes deckconf{from{transform:translate(0,0) rotate(0);opacity:1}to{transform:translate(var(--dx),var(--dy)) rotate(var(--r));opacity:0}}
 .rlinks{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:5;overflow:visible}
 .rlinks path{fill:none;stroke-width:2;stroke-dasharray:2 5;stroke-linecap:round;opacity:.85}
 .rlinks path.on{stroke-width:3;stroke-dasharray:3 6;opacity:1}
+.rlinks path.halo{stroke:#fff;stroke-width:4.5;stroke-dasharray:none;opacity:.55}
 .rlinks circle{stroke:#fff;stroke-width:2}
 .rcmp .rkey{min-width:44px;padding:0;font-weight:900;font-size:16px;border-left:1px solid var(--line,#ddd);border-radius:9px}
 .rlegend{position:absolute;left:0;top:0;width:100%;height:100%;z-index:6;pointer-events:none}
@@ -317,8 +322,8 @@ export class Deck {
           <span class="cells" data-band="${r.band}" role="img" aria-label="${name[r.band]} risk: ${r.cells.length} ${noun}s, ${r.failed} failed">${r.cells.map((x) => x.failed ? `<i class="f" data-bid="${x.bid}">✕</i>` : x.held ? `<i class="h" data-bid="${x.bid}">⛨</i>` : `<i data-bid="${x.bid}" style="background:${col[r.band]}"></i>`).join('')}</span>
           <span class="bn">✕ ${r.failed}/${r.cells.length}</span>`).join('');
         const lk = this.o.store ? `<button class="lchip" type="button" data-links aria-pressed="${this.linksOn}"><i aria-hidden="true"></i>Show links</button>` : '';
-        return `<div class="rh"><span class="ro ov" aria-hidden="true">◎</span><b>Risk before → outcome</b>${lk}${k}</div>
-          <div class="rbands">${rows}</div><div class="say">${cardLine(c, noun)}</div>`;
+        return `<div class="rh"><span class="ro ov" aria-hidden="true">◎</span><b>Risk before → outcome</b>${k}</div>
+          <div class="rbands">${rows}</div><div class="rrow"><div class="say">${cardLine(c, noun)}</div>${lk}</div>`;
       }
       if (c.kind === 'failed') {
         const b = c.b, line = cardLine(c, noun);
@@ -332,7 +337,7 @@ export class Deck {
           ${say}`;
       }
       // braced and held: each marked by its true band; a high-risk brace is a good call (P033)
-      const held = c.list.map((b) => `<div class="${b.band === 'high' ? 'hi' : ''}" data-bid="${b.bid}">${b.band === 'high' ? '<span class="star" aria-hidden="true">★</span>' : ''}<b><span class="ro held" style="width:20px;height:20px;font-size:11px" aria-hidden="true">⛨</span>#${b.bid}<span class="rnum ${b.band === 'high' ? 'hi' : b.band === 'moderate' ? 'md' : 'lo'}" style="font-size:13px;margin-left:auto">${b.risk}</span></b>
+      const held = c.list.map((b) => `<div class="${b.band === 'high' ? 'gc' : ''}" data-bid="${b.bid}">${b.band === 'high' ? '<span class="star" aria-hidden="true">★</span>' : ''}<b><span class="ro held" style="width:20px;height:20px;font-size:11px" aria-hidden="true">⛨</span>#${b.bid}<span class="rnum ${b.band === 'high' ? 'hi' : b.band === 'moderate' ? 'md' : 'lo'}" style="font-size:13px;margin-left:auto">${b.risk}</span></b>
         <span class="bc ${b.band}">${b.band === 'high' ? '✓ ' : ''}${BRACE_CALL[b.band]}</span>
         <span class="mini" aria-label="${b.feats.map((f) => W.feature[f.cls]).join(', ') || 'no risk features'}">${b.feats.map((f) => `<span style="color:${CLS_COLOR[f.cls]};${f.spotted ? '' : 'opacity:.45'}">${icon(f.cls, 16)}</span>`).join('') || '–'}</span></div>`).join('');
       return `<div class="rh"><span class="ro held" aria-hidden="true">${c.kind === 'held' ? '⛨' : '✓'}</span><b>${c.kind === 'held' ? `${W.braced} ${noun}s` : 'Everything stood'}</b>${c.kind === 'held' ? '<span class="rtag held">Held</span>' : ''}${k}</div>
@@ -419,7 +424,7 @@ export class Deck {
     this.o.onFocus && this.o.onFocus(c, i, first);
     // a high-risk brace that held: a small celebration, the first time only (P033)
     if (first && c.kind === 'held' && c.list.some((b) => b.band === 'high')) {
-      const card = this.el.querySelector(`.rcard[data-i="${i}"] .hi`);
+      const card = this.el.querySelector(`.rcard[data-i="${i}"] .gc`);
       if (card) deckConfetti(card);
       this.o.onCelebrate && this.o.onCelebrate(c.list.filter((b) => b.band === 'high').map((b) => b.bid));
     }
@@ -462,7 +467,7 @@ export class Deck {
       const r = cell.getBoundingClientRect(), x1 = r.left + r.width / 2 - hr.left, y1 = r.top - hr.top + 1;
       const [x0, y0] = p, col = kind === 'f' ? 'var(--bad,#b42318)' : kind === 'h' ? 'var(--good,#2f7d5b)' : 'var(--ink,#222)';
       const my = (y0 + y1) / 2;
-      html += `<path class="${on ? 'on' : ''}" data-bid="${bid}" d="M${x0.toFixed(1)} ${y0.toFixed(1)}C${x0.toFixed(1)} ${my.toFixed(1)} ${x1.toFixed(1)} ${my.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}" style="stroke:${col}"/><circle cx="${x0.toFixed(1)}" cy="${y0.toFixed(1)}" r="${on ? 5 : 3.5}" style="fill:${col}"/>`;
+      html += `<path class="halo" d="M${x0.toFixed(1)} ${y0.toFixed(1)}C${x0.toFixed(1)} ${my.toFixed(1)} ${x1.toFixed(1)} ${my.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}"/><path class="${on ? 'on' : ''}" data-bid="${bid}" d="M${x0.toFixed(1)} ${y0.toFixed(1)}C${x0.toFixed(1)} ${my.toFixed(1)} ${x1.toFixed(1)} ${my.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}" style="stroke:${col}"/><circle cx="${x0.toFixed(1)}" cy="${y0.toFixed(1)}" r="${on ? 5 : 3.5}" style="fill:${col}"/>`;
       drawn.push({ bid, x: x0, y: y0, on });
     }
     this.svg.innerHTML = html;
@@ -511,8 +516,16 @@ export function deckLegend(host, marks, onClose, top = 120) {
   for (const m of marks) if (DECK_LEGEND[m.kind] && !one.has(m.kind)) one.set(m.kind, m);
   if (!one.size) return null;
   const el = doc.createElement('div'); el.className = 'rlegend'; el.id = 'rlegend';
-  const W = host.clientWidth;
-  el.innerHTML = [...one.values()].map((m) => `<span class="lt" data-kind="${m.kind}" style="left:${Math.max(56, Math.min(W - 56, m.x)).toFixed(0)}px;top:${m.y.toFixed(0)}px">${DECK_LEGEND[m.kind]}</span>`).join('') +
+  const W = host.clientWidth, put = [];
+  // tags sit above their marker; one that would overlap an earlier tag moves up a row
+  const tags = [...one.values()].map((m) => {
+    const w = DECK_LEGEND[m.kind].length * 7.4 + 22, x = Math.max(w / 2 + 6, Math.min(W - w / 2 - 6, m.x));
+    let y = m.y;
+    while (put.some((q) => Math.abs(q.x - x) < (q.w + w) / 2 + 4 && Math.abs(q.y - y) < 30)) y -= 30;
+    put.push({ x, y, w });
+    return `<span class="lt" data-kind="${m.kind}" style="left:${x.toFixed(0)}px;top:${y.toFixed(0)}px">${DECK_LEGEND[m.kind]}</span>`;
+  });
+  el.innerHTML = tags.join('') +
     `<button class="btn lgot" id="lgot" type="button" style="top:${top}px">Got it</button>`;
   host.appendChild(el);
   el.querySelector('#lgot').addEventListener('click', () => { el.remove(); onClose && onClose(); });
