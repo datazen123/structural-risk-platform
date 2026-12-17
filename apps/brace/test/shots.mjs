@@ -109,9 +109,9 @@ for (const [hd, pth] of plans.entries()) {
   await p4.tap(`[data-hood="${hd}"]`);
   for (const nid of pth.slice(1)) { const [x, y] = await p4.evaluate((n) => window.__brace.nodeXY(n), nid); await p4.touchscreen.tap(x, y); }
 }
-await p4.tap('#run'); await p4.tap('#skip'); await p4.waitForSelector('#result:not([hidden])'); await p4.waitForTimeout(300);
-await shot(p4, '13-route-result.png');
-await p4.tap('#resnext'); await p4.waitForTimeout(400);
+await p4.tap('#run'); await p4.tap('#skip'); await p4.waitForSelector('#rdeck'); await p4.waitForTimeout(500);
+await shot(p4, '13-route-debrief-overview.png');
+await p4.tap('#rgo'); await p4.waitForTimeout(400);
 await shot(p4, '14-triage-needs.png');
 
 // ---- 360x800, a district where several buildings fail (seed 4)
@@ -131,5 +131,64 @@ await p5.tap('#rnext'); await p5.waitForFunction(() => window.__brace.settled())
 await shot(p5, '16-360-reveal-failed-1.png');
 await p5.tap('#rnext'); await p5.waitForFunction(() => window.__brace.settled()); await p5.waitForTimeout(500);
 await shot(p5, '17-360-reveal-failed-2.png');
+
+// ---- v0.4.0 (P032): the route and dispatch debriefs, Spot to 100%
+for (const [w, h] of [[390, 844], [360, 800]]) {
+  const tag = `v040-${w}`;
+  const q = await page(null, w, h, url.replace(/seed=\d+/, 'seed=777'));
+  await q.tap('#begin'); await q.tap('#mbtn'); await q.tap('#skipblock'); await q.tap('#resnext'); await q.tap('#ack'); await q.tap('#quake');
+  await q.waitForFunction(() => window.__brace.reveal() && window.__brace.reveal().shown);
+  await q.tap('#rgo');
+  // a poor route for neighbourhood 1, the cheapest for 2, none for 3
+  const pl = await q.evaluate(async () => { const { candidateRoutes } = await import('./src/evac.js'); const g = window.__brace.game();
+    return g.d.hoods.map((hh) => candidateRoutes(g.d, g.outcome.blocked, hh.id)).map((c, i) => (i === 0 ? c[c.length - 1] : i === 1 ? c[0] : null)); });
+  for (const [hd, r] of pl.entries()) {
+    if (!r) continue;
+    await q.tap(`[data-hood="${hd}"]`);
+    for (const nid of r.nodes.slice(1)) { const [x, y] = await q.evaluate((n) => window.__brace.nodeXY(n), nid); await q.touchscreen.tap(x, y); }
+  }
+  await q.tap('#run'); await q.tap('#skip'); await q.waitForSelector('#rdeck'); await q.waitForTimeout(600);
+  await shot(q, `${tag}-1-route-debrief-overview.png`);
+  await q.tap('#rnext'); await q.waitForFunction(() => window.__brace.settled()); await q.waitForTimeout(500);
+  await shot(q, `${tag}-2-route-debrief-pointer.png`);
+  await q.tap('[data-try="0"]');
+  const best = await q.evaluate(() => window.__brace.routeDebrief().hoods[0].best);
+  for (const nid of best.slice(1)) { const [x, y] = await q.evaluate((n) => window.__brace.nodeXY(n), nid); await q.touchscreen.tap(x, y); }
+  await q.waitForTimeout(700);
+  await shot(q, `${tag}-3-route-ideal-success.png`);
+  await q.tap('#rnext'); await q.tap('#rnext'); await q.waitForFunction(() => window.__brace.settled()); await q.waitForTimeout(500);
+  await shot(q, `${tag}-4-route-start-here.png`);
+  await q.tap('#rgo');
+  const n = await q.evaluate(() => window.__brace.game().sc.tokens.length);
+  for (let i = 0; i < n; i++) {
+    if (i % 4 === 3) continue;
+    const k = await q.evaluate((i) => { const g = window.__brace.game(); for (let k = g.sc.dests.length - 1; k >= 0; k--) if (g.check(i, k).ok) return k; return -1; }, i);
+    if (k < 0) continue;
+    const chip = await q.evaluateHandle((i) => { const t = window.__brace.game().sc.tokens[i]; return [...document.querySelectorAll('#yard [data-tok]')].find((e) => { const u = window.__brace.game().sc.tokens[+e.dataset.tok]; return u.kind + u.type === t.kind + t.type; }); }, i);
+    if (!chip.asElement()) continue;
+    await chip.asElement().tap(); await q.tap(`[data-dest="${k}"] .h`);
+  }
+  await q.tap('#dispatch'); await q.waitForTimeout(800);
+  await shot(q, `${tag}-5-dispatch-debrief-arrows.png`);
+  await q.tap('[data-dv="best"]'); await q.waitForTimeout(1000);
+  await shot(q, `${tag}-6-dispatch-best-replay.png`);
+  // Spot: time up, show me, 100%
+  const sp = await page(null, w, h);
+  await sp.tap('#begin');
+  await sp.waitForFunction(() => window.__brace.game().inRound && window.__brace.settled()); await sp.waitForTimeout(1500);
+  const t0 = await sp.evaluate(() => window.__brace.game().round.targets[0]);
+  const [fx, fy] = await sp.evaluate((f) => window.__brace.featureXY(f), t0);
+  await sp.touchscreen.tap(fx, fy);
+  await sp.evaluate(() => window.__brace.expire());
+  await sp.waitForSelector('#timeup:not([hidden])'); await sp.waitForTimeout(300);
+  await shot(sp, `${tag}-7-spot-timeup-options.png`);
+  await sp.tap('#tushow');
+  await sp.waitForFunction(() => window.__brace.settled() && window.__brace.markers().some((m) => m.kind === 'show')); await sp.waitForTimeout(400);
+  await shot(sp, `${tag}-8-spot-show-me-pointer.png`);
+  const m = await sp.evaluate(() => window.__brace.markers().find((m) => m.kind === 'show'));
+  await sp.touchscreen.tap(m.x, m.y);
+  await sp.waitForSelector('#result:not([hidden])'); await sp.waitForTimeout(700);
+  await shot(sp, `${tag}-9-spot-100-celebration.png`);
+}
 await browser.close(); server.close();
 console.log(errors.length ? 'console errors: ' + errors.join(' | ') : 'no console errors', '->', OUT);

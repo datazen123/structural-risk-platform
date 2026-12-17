@@ -556,7 +556,7 @@ test('route try-again: scored in the same sim, logged, never changes the evacuat
   g.apply([EV.EVAC, 6]);
   const before = JSON.stringify(g.evac), m = routeDebrief(g), ideal = m.hoods[0].best;
   const tr = g.apply([EV.ROUTE_TRY, 7, 0, ideal.space, ideal.nodes.length, ...ideal.nodes]);
-  assert.ok(tr && tr.hoodEvac >= m.hoods[0].you);
+  assert.ok(tr && tr.evac === m.ideal, 'the ideal route, with the ideal elsewhere, is the ideal total');
   assert.equal(JSON.stringify(g.evac), before, 'evacuation result unchanged');
   const m2 = routeDebrief(g);
   assert.equal(m2.hoods[0].tries, 1); assert.ok(m2.hoods[0].tryIdeal);
