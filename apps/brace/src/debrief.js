@@ -8,6 +8,7 @@
 //   triageDebrief(g) -> the optimum closest to the player's dispatch and the
 //                       exact list of groups/trucks that should have gone elsewhere
 import { edgeBetween } from './district.js';
+import { simulate } from './evac.js';
 import { REQUIRES } from './triage.js';
 
 /** Cue at the divergence point. Labels are short on purpose (ux-principles.md). */
@@ -23,7 +24,7 @@ const sameRoute = (a, b) => !!a && !!b && a.space === b.space && a.nodes.length 
  * @param {import('./district.js').District} d
  * @param {import('./evac.js').Route|null} mine @param {import('./evac.js').Route} best
  * @param {number} you people safe with the player's plan @param {number} ideal with the ideal plan
- * @param {number[]} fill open-space fill with the player's plan
+ * @param {number[]} fill open-space fill with the player's route (and the ideal elsewhere)
  * @returns {{cue:keyof CUE, at:number, k:number, mineNext:number, bestNext:number}}
  *   at: the corner (node id) to point at, -1 none; k: index into both routes where they part
  */
@@ -41,22 +42,32 @@ export function divergence(d, mine, best, you, ideal, fill) {
   return { cue, at, k, mineNext, bestNext };
 }
 
+/** People safe in total when one neighbourhood uses `rt` and every other one
+ *  its ideal route: what that one choice costs everyone (routes share streets
+ *  and open spaces, so a per-neighbourhood count alone would mislead). */
+export function withOne(g, hood, rt) {
+  const id = g.ideal(), plan = id.routes.slice();
+  plan[hood] = rt || null;
+  return simulate(g.d, g.outcome.blocked, plan.filter(Boolean));
+}
 /**
  * The route debrief, after Evacuate. Uses the ideal plan from g.ideal().
+ * Per neighbourhood, `you` is everyone safe with the player's route there and
+ * the ideal routes elsewhere; `ideal` is everyone safe with the ideal plan.
  * @param {import('./game.js').Game} g
  */
 export function routeDebrief(g) {
   if (!g.evac) return null;
-  const d = g.d, id = g.ideal(), e = g.evac;
+  const d = g.d, id = g.ideal(), e = g.evac, ideal = id.res.evac;
   const hoods = d.hoods.map((h) => {
     const mine = g.routes[h.id] || null, best = id.routes[h.id];
-    const you = e.perHood[h.id], ideal = id.res.perHood[h.id];
+    const r = withOne(g, h.id, mine), you = r.evac;
     const tries = g.tries.filter((x) => x.hood === h.id);
     const last = tries[tries.length - 1];
-    const dv = divergence(d, mine, best, you, ideal, e.fill);
+    const dv = divergence(d, mine, best, you, ideal, r.fill);
     return { hood: h.id, pop: h.pop, mine, best, you, ideal, ...dv,
-      tries: tries.length, tryEvac: last ? last.hoodEvac : -1, tryIdeal: !!last && (sameRoute(last.rt, best) || last.hoodEvac >= ideal),
-      tryCue: last ? divergence(d, last.rt, best, last.hoodEvac, ideal, e.fill) : null };
+      tries: tries.length, tryEvac: last ? last.evac : -1, tryIdeal: !!last && (sameRoute(last.rt, best) || last.evac >= ideal),
+      tryCue: last ? divergence(d, last.rt, best, last.evac, ideal, withOne(g, h.id, last.rt).fill) : null };
   });
   return { you: e.evac, ideal: id.res.evac, total: e.total, hoods,
     matched: hoods.every((x) => x.cue === 'ideal' || x.cue === 'good') };

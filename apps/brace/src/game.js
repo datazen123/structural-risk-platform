@@ -173,13 +173,14 @@ export class Game {
         this.assign = this.sc.tokens.map(() => -1);
         return this.evac;
       case EV.ROUTE_TRY: {
-        // a practice redraw of one neighbourhood after the debrief: scored against
-        // the other routes as drawn, recorded, and never changes the evacuation result
+        // a practice redraw of one neighbourhood after the debrief: scored with the
+        // ideal routes elsewhere (as the debrief card compares), recorded, and
+        // never changes the evacuation result
         if (this.stage !== 'triage' && this.stage !== 'done') return null;
         const [, , hood, space, n, ...nodes] = ev;
         const rt = { hood, space, nodes: nodes.slice(0, n) };
         if (!d.hoods[hood] || !routeValid(d, this.outcome.blocked, rt)) return null;
-        const plan = this.routes.slice(); plan[hood] = rt;
+        const plan = this.ideal().routes.slice(); plan[hood] = rt;
         const res = simulate(d, this.outcome.blocked, plan.filter(Boolean));
         const tr = { t, hood, rt, evac: res.evac, hoodEvac: res.perHood[hood] };
         this.tries.push(tr);

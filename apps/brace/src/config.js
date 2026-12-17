@@ -7,7 +7,7 @@ export const NAME = 'Brace';
 export const TITLE = 'Brace: Before the Quake';
 export const SHORT = 'Brace';
 /** Release version (SemVer); see apps/brace/RELEASES.md. */
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 
 /** Label schema for the five spot-able feature classes, in telemetry class-id
  *  order. Names follow the GEM Building Taxonomy's style (attribute:value);

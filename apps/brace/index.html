@@ -217,6 +217,18 @@ textarea{width:100%;height:120px;font:12px/1.4 ui-monospace,Menlo,monospace;bord
 .nreq{display:inline-flex;vertical-align:-2px;margin-right:2px;color:var(--ink2)}
 .lostkv .tag{display:inline-flex;align-items:center;gap:3px}
 .tok .dot svg{color:#fff}
+/* v0.4.0: Spot to 100% (P032) */
+#timeup{position:absolute;left:0;right:0;bottom:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);border-radius:18px 18px 0 0;
+  box-shadow:0 -4px 14px rgba(0,0,0,.12);padding:12px 12px calc(env(safe-area-inset-bottom) + 12px)}
+#timeup .tuh{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+#timeup .tuh b{display:block;font-size:17px}
+#timeup .tuh small{color:var(--ink2);font-size:13px;font-weight:650}
+#timeup .tug{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#timeup .btn{padding:0 8px}
+#clock.prac{font-size:12px;background:var(--good);color:#fff;border-radius:999px;padding:2px 8px}
+.rres{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:6px}
+.rres .burst{margin:0}
+#dyard.emp{display:none}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.exp{stroke-dashoffset:0}.exd{opacity:1}}
 @media (max-width:370px){.tool{font-size:10.5px}#stagename{font-size:13px}}
 </style>
@@ -249,6 +261,7 @@ textarea{width:100%;height:120px;font:12px/1.4 ui-monospace,Menlo,monospace;bord
     <div id="locks" hidden></div>
   </div>
 
+  <div id="timeup" hidden role="group" aria-label="Round options"></div>
   <div id="panel" hidden></div>
 
   <!-- intro / about -->
