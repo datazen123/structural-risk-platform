@@ -40,11 +40,19 @@ export const listOf = (mask) => INTRO_ORDER.filter((c) => mask & (1 << c));
  * Skill state. r: rating per risk type (class id order), 0..255, Elo-style.
  * n: observations per type. intro: bitmask of taught types. pace: how the last
  * round went (0 struggled, 1 fine, 2 fast). assist: 0..3, extra help after struggle.
- * @typedef {{v:number,level:number,intro:number,rounds:number,assist:number,pace:number,r:number[],n:number[]}} Skill
+ * due: bitmask of untaught types queued to be taught next (P033: a building
+ * failed from a type the player had not been taught yet).
+ * @typedef {{v:number,level:number,intro:number,rounds:number,assist:number,pace:number,due:number,r:number[],n:number[]}} Skill
  */
 /** @returns {Skill} */
 export function newSkill() {
-  return { v: 1, level: 1, intro: 0, rounds: 0, assist: 0, pace: 0, r: [0, 0, 0, 0, 0], n: [0, 0, 0, 0, 0] };
+  return { v: 1, level: 1, intro: 0, rounds: 0, assist: 0, pace: 0, due: 0, r: [0, 0, 0, 0, 0], n: [0, 0, 0, 0, 0] };
+}
+/** Queue untaught types to be introduced next (P033; revealModel().teach).
+ *  Already taught types are ignored. Pure. @param {Skill} s @param {number} mask */
+export function queueTeach(s, mask) {
+  const due = ((s.due | 0) | mask) & ~s.intro & 31;
+  return due === (s.due | 0) ? s : { ...s, due };
 }
 
 /**
@@ -57,11 +65,14 @@ export function newSkill() {
 export function nextRoundConfig(s, seed) {
   const L = lim(s.level | 0, 1, 5), T = LEVELS[L - 1];
   const taught = INTRO_ORDER.filter((c) => s.intro & (1 << c));
-  const pending = INTRO_ORDER.filter((c) => !(s.intro & (1 << c)));
+  // queued types (a failure the player could not have known about) jump the line
+  const due = (s.due | 0) & ~s.intro;
+  const pending = [...INTRO_ORDER.filter((c) => !(s.intro & (1 << c)) && due & (1 << c)), ...INTRO_ORDER.filter((c) => !(s.intro & (1 << c)) && !(due & (1 << c)))];
   let nNew = 1;
   if (taught.length) {
     const lo = Math.min(...taught.map((c) => s.r[c]));
     nNew = lo >= GATE_TWO && s.pace === 2 ? 2 : lo >= GATE_ONE && s.pace >= 1 ? 1 : 0;
+    if (due && !nNew) nNew = 1;       // a queued type is taught even before the gate opens
   }
   const news = pending.slice(0, nNew);
   // spaced practice: mix in the weakest taught types (seeded tie-break)
@@ -163,6 +174,19 @@ export function showCam(d, fid, aspect) {
   return clampView(frameCam({ tx: f.x, ty: f.y, yaw, R: 26 }, aspect, f.cls === 2 ? 0.74 : 0.9));
 }
 
+/** "What it looked like before" (P033): two or three cameras on one
+ *  building, standing, from its street front, a corner and above. Pure, so
+ *  both clients draw the same views. */
+export function beforeCams(d, bid, aspect) {
+  const b = d.buildings[bid], tx = (b.x0 + b.x1) / 2, ty = (b.y0 + b.y1) / 2;
+  const R = Math.max(14, Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2 + 6);
+  const y0 = b.front === 'n' ? Math.PI : 0;
+  return [[y0, 0.55], [y0 + 0.85, 0.75], [y0 - 0.6, 1.15]].map(([yaw, pitch]) => {
+    const c = frameCam({ tx, ty, yaw: Math.round(yaw * 1000) / 1000, R }, aspect, pitch, 0.04);
+    return { ...c, dist: Math.max(30, c.dist) };
+  });
+}
+
 /** Per-round seed, so planning tie-breaks differ round to round but replay exactly. */
 export const roundSeed = (seed, i) => hash(seed >>> 0, 1000 + i);
 
@@ -211,6 +235,7 @@ export function updateSkill(s, rep) {
   const meanBefore = taughtBefore.length ? Math.trunc(taughtBefore.reduce((a, c) => a + o.r[c], 0) / taughtBefore.length) : 0;
   for (const c of listOf(cfg.news)) if (!(o.intro & (1 << c))) {
     o.intro |= 1 << c;
+    o.due = (o.due | 0) & ~(1 << c);
     o.r[c] = Math.max(50, meanBefore - 16);      // some transfer from the other types
   }
   const D = roundDifficulty(cfg.level);
@@ -257,16 +282,18 @@ export function updateSkill(s, rep) {
 
 // ---------------------------------------------------------------- bytes (event log)
 export const CFG_KEYS = ['n', 'level', 'cats', 'news', 'targets', 'radius', 'distract', 'timer', 'idle', 'wrong', 'hints'];
-/** ROUND payload: 11 config bytes + 15 skill bytes. */
+/** ROUND payload: 11 config bytes + 15 skill bytes. The pace byte carries the
+ *  queued types too (P033, log v4): pace in bits 0-1, due in bits 2-6. Older
+ *  logs have pace <= 2 there, so due reads 0. */
 export function roundBytes(cfg, s) {
-  return [...CFG_KEYS.map((k) => cfg[k] & 255), s.level, s.intro, s.rounds, s.assist, s.pace, ...s.r, ...s.n].map((v) => lim(v | 0, 0, 255));
+  return [...CFG_KEYS.map((k) => cfg[k] & 255), s.level, s.intro, s.rounds, s.assist, (s.pace & 3) | (((s.due | 0) & 31) << 2), ...s.r, ...s.n].map((v) => lim(v | 0, 0, 255));
 }
 /** @returns {{cfg:RoundCfg, skill:Skill}} */
 export function fromRoundBytes(p) {
   const cfg = /** @type {RoundCfg} */ ({});
   CFG_KEYS.forEach((k, i) => { cfg[k] = p[i]; });
   const q = p.slice(CFG_KEYS.length);
-  return { cfg, skill: { v: 1, level: q[0], intro: q[1], rounds: q[2], assist: q[3], pace: q[4], r: [...q.slice(5, 10)], n: [...q.slice(10, 15)] } };
+  return { cfg, skill: { v: 1, level: q[0], intro: q[1], rounds: q[2], assist: q[3], pace: q[4] & 3, due: (q[4] >> 2) & 31, r: [...q.slice(5, 10)], n: [...q.slice(10, 15)] } };
 }
 
 // ---------------------------------------------------------------- persistence
@@ -277,7 +304,8 @@ export function loadSkill(str) {
     const byte = (v) => Number.isInteger(v) && v >= 0 && v <= 255;
     if (o && o.v === 1 && Array.isArray(o.r) && o.r.length === 5 && o.r.every(byte) && Array.isArray(o.n) && o.n.length === 5 && o.n.every(byte) &&
       o.level >= 1 && o.level <= 5 && [o.intro, o.rounds, o.assist, o.pace].every(byte))
-      return { v: 1, level: o.level, intro: o.intro & 31, rounds: o.rounds, assist: Math.min(3, o.assist), pace: Math.min(2, o.pace), r: o.r.slice(), n: o.n.slice() };
+      return { v: 1, level: o.level, intro: o.intro & 31, rounds: o.rounds, assist: Math.min(3, o.assist), pace: Math.min(2, o.pace),
+        due: Number.isInteger(o.due) ? o.due & 31 & ~o.intro : 0, r: o.r.slice(), n: o.n.slice() };
   } catch { /* fall through */ }
   return newSkill();
 }

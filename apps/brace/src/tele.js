@@ -11,7 +11,8 @@ import { generate, CLS } from './district.js';
 import { dequantCam, basis, project } from './cam.js';
 import { CLASSES, NAME } from './config.js';
 
-export const VER = 3;            // 1: adds ROUND, HINT, END_ROUND (v0.2.0); 2: adds REVEAL (v0.3.0); 3: adds ROUTE_TRY, DEBRIEF, REDO, EXTEND (v0.4.0). Older logs still decode
+export const VER = 4;            // 1: adds ROUND, HINT, END_ROUND (v0.2.0); 2: adds REVEAL (v0.3.0); 3: adds ROUTE_TRY, DEBRIEF, REDO, EXTEND (v0.4.0);
+                                 // 4: DEBRIEF what 5, queued types in the ROUND skill's pace byte (v0.5.0). Older logs still decode
 export const EV = { LABEL: 1, END_SPOT: 2, ACK: 3, BRACE: 4, QUAKE: 5, ROUTE: 6, CLEAR: 7, EVAC: 8, ASSIGN: 9, DISPATCH: 10,
   ROUND: 11, HINT: 12, END_ROUND: 13, REVEAL: 14, ROUTE_TRY: 15, DEBRIEF: 16, REDO: 17, EXTEND: 18 };
 /** Fixed payload length by kind; ROUTE is variable (hood, space, n, nodes...). */
@@ -19,7 +20,8 @@ export const EV = { LABEL: 1, END_SPOT: 2, ACK: 3, BRACE: 4, QUAKE: 5, ROUTE: 6,
 //  12 HINT = fid, why (0 flash for a new type, 1 idle, 2 wrong taps); 13 END_ROUND = why (1 timeout, 2 player)
 //  14 REVEAL = bid (254: the overview card, 255: the braced-and-held card): the player viewed that quake-reveal card (no state change)
 //  15 ROUTE_TRY = hood, space, n, node*n (variable, like ROUTE): a practice redraw after the route debrief; never changes the score
-//  16 DEBRIEF = what (0 route overview, 1 route card, 2 dispatch overview, 3 dispatch card, 4 "show best" replay), index: a debrief card viewed
+//  16 DEBRIEF = what (0 route overview, 1 route card, 2 dispatch overview, 3 dispatch card, 4 "show best" replay,
+//      5 "Here": the player moved misplaced token `index` to its best place in the debrief; practice, the score stands), index
 //  17 REDO = re-open the dispatch to try again with hints (the first dispatch's score stands)
 //  18 EXTEND = mode (1 +30 s, 2 keep looking: untimed practice, 3 show me): the Spot round goes on past its timer
 const LEN = { 1: 9, 2: 0, 3: 0, 4: 1, 5: 0, 7: 1, 8: 0, 9: 2, 10: 0, 11: 26, 12: 2, 13: 1, 14: 1, 16: 2, 17: 0, 18: 1 };

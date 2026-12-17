@@ -13,9 +13,9 @@ import { SKINS } from '../src/skins.js';
 import { TITLE, CLASSES } from '../src/config.js';
 import { mulberry32 } from '../../game/src/rng.js';
 import { newSkill, nextRoundConfig, updateSkill, planRound, roundBytes, fromRoundBytes, tutorialSeed, roundSeed,
-  loadSkill, saveSkill, firstTimerSeconds, listOf, INTRO_ORDER, LEVELS, showCam, EVIDENCE } from '../src/adapt.js';
+  loadSkill, saveSkill, firstTimerSeconds, listOf, INTRO_ORDER, LEVELS, showCam, EVIDENCE, queueTeach, beforeCams, maskOf } from '../src/adapt.js';
 import { session } from './players.mjs';
-import { revealModel, cardLine, HELD_CARD, OVERVIEW_CARD } from '../src/reveal.js';
+import { revealModel, cardLine, HELD_CARD, OVERVIEW_CARD, taughtMask, teachMask, REASON, BRACE_CALL } from '../src/reveal.js';
 import { routeDebrief, triageDebrief, divergence, CUE } from '../src/debrief.js';
 import { quantTap } from '../src/cam.js';
 
@@ -688,9 +688,134 @@ test('skill: finds after the timer are weaker evidence (in time > +30 s > practi
 test('log v3: new events encode, decode and replay; v2 logs still decode', () => {
   const ev = [[EV.EXTEND, 5, 2], [EV.ROUTE_TRY, 9, 1, 0, 3, 4, 5, 6], [EV.DEBRIEF, 10, 3, 2], [EV.REDO, 11]];
   const { head, events } = decode(encode({ seed: 1, hazard: 'quake', skin: 0 }, ev));
-  assert.equal(head.ver, 3);
+  assert.equal(head.ver, VER);
   assert.deepEqual(events.map((e) => [...e]), ev);
   const g = playRandom(6), b = g.bytes(); b[2] = 2;
   assert.deepEqual(replay(b).summary(), g.summary());
   assert.equal(new Game(1).apply([EV.DEBRIEF, 1, 0, 0]), null, 'no debrief before Evacuate');
+});
+
+// ---------------------------------------------------------------- v0.5.0: a fair, self-explanatory reveal (P033)
+/** A game whose Spot stage was one adaptive round with the given skill: the
+ *  player found every target, then ended Spot, braced and the quake hit. */
+function roundQuake(seed, skill = newSkill(), braces = 1) {
+  const g = new Game(seed), cfg = nextRoundConfig(skill, roundSeed(seed, 0));
+  if (!g.apply([EV.ROUND, 1, ...roundBytes(cfg, skill)])) return null;
+  for (const f of g.round.targets) g.found.add(f);
+  g.apply([EV.END_SPOT, 9]); g.apply([EV.ACK, 10]);
+  const sc = g.truthScores();
+  g.d.buildings.filter((b) => b.use !== 'hospital').sort((a, b) => sc[b.id].score - sc[a.id].score || a.id - b.id).slice(0, braces).forEach((b, k) => g.apply([EV.BRACE, 11 + k, b.id]));
+  g.apply([EV.QUAKE, 20]);
+  return g;
+}
+test('fairness: features of types never taught are never counted as missed (P033)', () => {
+  let fresh = 0, games = 0;
+  for (const s of SEEDS) {
+    const g = roundQuake(s);
+    if (!g) continue;
+    games++;
+    const m = revealModel(g), taught = taughtMask(g);
+    assert.equal(taught, maskOf([2]), 'after the tutorial round only soft storeys are taught');
+    assert.equal(m.taught, taught);
+    for (const c of m.cards.filter((x) => x.kind === 'failed')) {
+      for (const f of c.b.feats) assert.equal(f.taught, f.spotted || f.cls === 2, `feature ${f.fid} taught flag`);
+      assert.equal(c.b.missed, c.b.feats.filter((f) => !f.spotted && f.cls === 2).length, 'only taught types count as missed');
+      assert.equal(c.b.fresh, c.b.feats.filter((f) => !f.spotted && f.cls !== 2).length);
+      const line = cardLine(c);
+      if (!c.b.missed) assert.doesNotMatch(line, /Missed|never flagged/, `"${line}" blames an untaught type`);
+      if (c.b.missed) assert.ok(c.b.risk >= FLAG_AT ? /Missed/.test(line) || c.b.braced : true, line);
+      assert.ok(words(line) <= 8, line);
+      fresh += c.b.fresh;
+    }
+    // the taught set comes from the log alone (the found set here was seeded directly)
+    assert.equal(taughtMask(replay(g.bytes())), taught);
+  }
+  assert.ok(games > 30 && fresh > 10, `seeds exercise untaught failures (${games} games, ${fresh} untaught features)`);
+  // a game without rounds asked for every type at once: all taught (the v0.1 hunt and older logs)
+  assert.equal(taughtMask(new Game(7)), 31);
+});
+test('honest lines: a failure below the flag line never implies fault (P033)', () => {
+  let low = 0;
+  for (const s of SEEDS) for (const hz of ['quake', 'flood']) {
+    const g = toQuake(s, hz, { braces: 0 });
+    for (const c of revealModel(g).cards.filter((x) => x.kind === 'failed')) {
+      const line = cardLine(c);
+      if (c.b.risk < FLAG_AT) { low++; assert.match(line, /failed anyway|by chance/, line); assert.doesNotMatch(line, /Missed|flagged/, line); }
+    }
+  }
+  assert.ok(low > 5, `seeds exercise sub-flag failures (${low})`);
+  assert.deepEqual(Object.keys(BRACE_CALL), ['high', 'moderate', 'low']);
+  for (const r of REASON) assert.ok(words(r) <= 8, r);
+});
+test('queue-teach: a failure from untaught types only queues them; the next round teaches them first (P033)', () => {
+  let queued = 0;
+  for (const s of SEEDS) {
+    const g = roundQuake(s);
+    if (!g) continue;
+    const m = revealModel(g), fails = m.cards.filter((c) => c.kind === 'failed').map((c) => c.b);
+    assert.equal(m.teach, teachMask(fails));
+    let want = 0;
+    for (const b of fails) if (!b.braced && !b.missed && b.fresh) for (const f of b.feats) if (!f.taught) want |= 1 << f.cls;
+    assert.equal(m.teach, want);
+    assert.equal(m.teach & m.taught, 0, 'never queues a taught type');
+    if (m.teach) { queued++; assert.equal(g.summary().teachNext, m.teach, 'logged in the summary'); }
+  }
+  assert.ok(queued > 5, `seeds queue types (${queued})`);
+  // the queue jumps the intro order and opens the gate: roof mass (third in line) is taught next
+  const sk = { ...newSkill(), intro: maskOf([2]), r: [0, 0, 20, 0, 0], n: [0, 0, 4, 0, 0], pace: 0 };
+  assert.equal(nextRoundConfig(sk, 1).news, 0, 'gate closed without a queue');
+  const q = queueTeach(sk, maskOf([0, 2]));
+  assert.equal(q.due, maskOf([0]), 'taught types are not queued');
+  assert.deepEqual(listOf(nextRoundConfig(q, 1).news), [0]);
+  // once taught, the type leaves the queue
+  const cfg = nextRoundConfig(q, 1);
+  const after = updateSkill(q, { cfg, dur: 100, why: 'complete', autoHints: 0, targets: [], extra: [], wrong: [] });
+  assert.equal(after.due, 0);
+  // the queue survives storage and rides in the ROUND snapshot (pace byte, bits 2-6)
+  assert.equal(loadSkill(saveSkill(q)).due, maskOf([0]));
+  const rb = fromRoundBytes(roundBytes(cfg, q));
+  assert.equal(rb.skill.due, maskOf([0])); assert.equal(rb.skill.pace, q.pace);
+  assert.equal(fromRoundBytes(roundBytes(cfg, { ...q, due: 0, pace: 2 })).skill.due, 0, 'older logs read due 0');
+});
+test('before views: two or three cameras that see the building standing (P033)', () => {
+  const d = generate(SEEDS[3]);
+  for (const b of d.buildings.slice(0, 20)) {
+    const cams = beforeCams(d, b.id, 0.75);
+    assert.ok(cams.length >= 2 && cams.length <= 3);
+    for (const c of cams) {
+      const [u, v, z] = project(basis(c), 0.75, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.h / 2);
+      assert.ok(z > 0 && u > 0.2 && u < 0.8 && v > 0.2 && v < 0.8, 'the building is in the middle of each view');
+    }
+  }
+});
+test('route debrief "Space full" names the full space (the player\'s) and the one with room (the ideal\'s) (P033)', () => {
+  let n = 0;
+  for (const s of SEEDS) {
+    const d = generate(s), o = hazardOutcome(d, new Set(), 'quake');
+    for (const h of d.hoods) {
+      const cands = candidateRoutes(d, o.blocked, h.id);
+      const a = cands.find((c) => c.nodes.length > 2);
+      const b = a && cands.find((c) => c.space !== a.space && c.nodes[1] === a.nodes[1]);
+      if (!b) continue;
+      const fill = d.spaces.map((sp) => (sp.id === a.space ? sp.cap : 0));
+      const dv = divergence(d, a, b, 10, 20, fill);
+      if (dv.cue !== 'full') continue;
+      n++;
+      assert.equal(dv.full, a.space, 'the full space is the player\'s'); assert.equal(dv.room, b.space, 'the room is the ideal\'s');
+      assert.ok(fill[dv.full] >= d.spaces[dv.full].cap);
+    }
+  }
+  assert.ok(n > 3, `seeds exercise the full cue (${n})`);
+  const g = playRandom(SEEDS[5]), rd = routeDebrief(g);
+  assert.deepEqual(rd.fill, g.evac.fill); assert.deepEqual(rd.idealFill, g.ideal().res.fill);
+  for (const x of rd.hoods) if (x.cue !== 'full') assert.equal(x.full, -1);
+});
+test('dispatch "Here": DEBRIEF what 5 is logged as practice and never changes the score (P033)', () => {
+  const g = playRandom(SEEDS[2]);
+  if (g.stage !== 'done') return;
+  const before = JSON.stringify(g.triage);
+  assert.ok(g.apply([EV.DEBRIEF, 900, 5, 0]));
+  assert.equal(JSON.stringify(g.triage), before);
+  assert.equal(g.apply([EV.DEBRIEF, 901, 6, 0]), null);
+  assert.deepEqual(replay(g.bytes()).summary(), g.summary());
 });

@@ -17,7 +17,7 @@ export const CUE = {
   turn: 'Turn here', narrow: 'Narrow = slow', full: 'Space full'
 };
 
-const sameRoute = (a, b) => !!a && !!b && a.space === b.space && a.nodes.length === b.nodes.length && a.nodes.every((n, i) => n === b.nodes[i]);
+export const sameRoute = (a, b) => !!a && !!b && a.space === b.space && a.nodes.length === b.nodes.length && a.nodes.every((n, i) => n === b.nodes[i]);
 
 /**
  * One neighbourhood's comparison.
@@ -25,13 +25,16 @@ const sameRoute = (a, b) => !!a && !!b && a.space === b.space && a.nodes.length 
  * @param {import('./evac.js').Route|null} mine @param {import('./evac.js').Route} best
  * @param {number} you people safe with the player's plan @param {number} ideal with the ideal plan
  * @param {number[]} fill open-space fill with the player's route (and the ideal elsewhere)
- * @returns {{cue:keyof CUE, at:number, k:number, mineNext:number, bestNext:number}}
- *   at: the corner (node id) to point at, -1 none; k: index into both routes where they part
+ * @returns {{cue:keyof CUE, at:number, k:number, mineNext:number, bestNext:number, full:number, room:number}}
+ *   at: the corner (node id) to point at, -1 none; k: index into both routes where they part;
+ *   full: for cue 'full', the open space that was full (the player's), else -1; room: the
+ *   ideal route's space, which had room (P033: point the tag at the full space itself)
  */
 export function divergence(d, mine, best, you, ideal, fill) {
-  if (!mine) return { cue: 'start', at: best ? best.nodes[0] : -1, k: 0, mineNext: -1, bestNext: best && best.nodes.length > 1 ? best.nodes[1] : -1 };
-  if (sameRoute(mine, best)) return { cue: 'ideal', at: -1, k: -1, mineNext: -1, bestNext: -1 };
-  if (you >= ideal) return { cue: 'good', at: -1, k: -1, mineNext: -1, bestNext: -1 };
+  const none = { full: -1, room: -1 };
+  if (!mine) return { cue: 'start', at: best ? best.nodes[0] : -1, k: 0, mineNext: -1, bestNext: best && best.nodes.length > 1 ? best.nodes[1] : -1, ...none };
+  if (sameRoute(mine, best)) return { cue: 'ideal', at: -1, k: -1, mineNext: -1, bestNext: -1, ...none };
+  if (you >= ideal) return { cue: 'good', at: -1, k: -1, mineNext: -1, bestNext: -1, ...none };
   let k = 1;
   while (k < mine.nodes.length && k < best.nodes.length && mine.nodes[k] === best.nodes[k]) k++;
   const at = mine.nodes[k - 1], mineNext = mine.nodes[k] ?? -1, bestNext = best.nodes[k] ?? -1;
@@ -39,7 +42,7 @@ export function divergence(d, mine, best, you, ideal, fill) {
   let cue = 'turn';
   if (mineNext >= 0 && bestNext >= 0 && capOf(at, mineNext) < capOf(at, bestNext)) cue = 'narrow';
   else if (mine.space !== best.space && fill[mine.space] >= d.spaces[mine.space].cap) cue = 'full';
-  return { cue, at, k, mineNext, bestNext };
+  return { cue, at, k, mineNext, bestNext, full: cue === 'full' ? mine.space : -1, room: cue === 'full' ? best.space : -1 };
 }
 
 /** People safe in total when one neighbourhood uses `rt` and every other one
@@ -65,11 +68,13 @@ export function routeDebrief(g) {
     const tries = g.tries.filter((x) => x.hood === h.id);
     const last = tries[tries.length - 1];
     const dv = divergence(d, mine, best, you, ideal, r.fill);
-    return { hood: h.id, pop: h.pop, mine, best, you, ideal, ...dv,
-      tries: tries.length, tryEvac: last ? last.evac : -1, tryIdeal: !!last && (sameRoute(last.rt, best) || last.evac >= ideal),
+    return { hood: h.id, pop: h.pop, mine, best, you, ideal, ...dv, hoodFill: r.fill.slice(),
+      tries: tries.length, tryEvac: last ? last.evac : -1, trySame: !!last && sameRoute(last.rt, best), tryIdeal: !!last && (sameRoute(last.rt, best) || last.evac >= ideal),
       tryCue: last ? divergence(d, last.rt, best, last.evac, ideal, withOne(g, h.id, last.rt).fill) : null };
   });
-  return { you: e.evac, ideal: id.res.evac, total: e.total, hoods,
+  // open-space fill with the player's plan and with the ideal one: the debrief's
+  // space labels say which plan each number is (P033)
+  return { you: e.evac, ideal: id.res.evac, total: e.total, hoods, fill: e.fill.slice(), idealFill: id.res.fill.slice(),
     matched: hoods.every((x) => x.cue === 'ideal' || x.cue === 'good') };
 }
 
