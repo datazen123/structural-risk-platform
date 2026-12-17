@@ -35,6 +35,7 @@ rights: `git push origin --tags`.
 |---|---|---|---|
 | Brace HD preview | `51c5453` | 2026-12-16 | claude.ai artifact "Brace: Before the Quake — HD prototype", version 1797433339-889a (built before v0.2.0 merged; Spot is still the all-five hunt) |
 | brace-hd 0.2.0 | `4afcc52` (merge of `feature/brace-hd-reveal-adaptive`) | 2026-12-16 | claude.ai artifact "Brace: Before the Quake — HD prototype", version 1797465291-3c99 (2026-12-17) (quake reveal in 3D, adaptive Spot rounds; 310.1 KB gz PWA first load, 314.5 KB gz single file) |
+| brace-hd 0.3.0 | merge of `feature/brace-hd-ideal-debrief` (after `3324537`) | 2026-12-17 | pending republish (P032 in 3D: ghost ideal-route ribbon + pointer, dispatch arrows + best replay, Spot +30 s / Keep looking / Show me; route and triage panels brought to the show-don't-tell rule) |
 
 # Related releases in this repo
 
