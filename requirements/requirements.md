@@ -553,3 +553,70 @@ good"). Note: "social risk" is a speech-to-text slip for "structural risk";
   help: finds after the timer count as weaker evidence.
 
 > Note, 2026-12-17: building in brace-v0.4.0 (`apps/brace/docs/design-ideal-debrief.md`).
+
+
+## P033 — 2026-12-17 — Brace: make the reveal fair and self-explanatory; fix route and dispatch debriefs
+
+Context: the owner played the Brace HD artifact (brace-hd 0.3.0) on desktop
+Chrome at phone size and attached five screenshots: the reveal overview card
+"Risk before → outcome" (3 red ✕ pins on the map), the failed Building 1 card
+(dotted "?" pulsing Parapet/sign and Roof mass icons, a bar ending in "43",
+"Missed 2 · never flagged"), the braced card (#3 75, #21 57, #29 51), the
+route debrief "Space full" at Central (Park 430/900), and the dispatch debrief
+with the "Here" hand. "previous prompt" refers to that playtest's screenshots.
+
+> refer to previous prompt's attached screenshots:
+>
+> opportunities/spaces for UX refinement:
+>
+> * it says one building failed, and before i didnt' think i had suffieicne training to mark/prevent this bldg: i don't recall roof mass and parapet/sign training or levels (i didn't know parapet (confirm this in the logs of this game play instance around this time from my desktop chrome)
+>
+>
+> * i see 3 red x's , building 1 fialed, and question mark dotted circles next to roof mass and parapet/sign risks (which are slowly expand-contract-animated so they have my attention first),... what does everything mean?
+>
+>
+> * also if we're focusing on the building that i missed , shouldn't that be also animated or slowly blinking in a different contrast of red?
+>
+>
+> * in the risk before --> outcome :
+>    * spread of high to low ... remind me the what the braced buildings (that I tried to brace) are by having these slwoly blinking (like the roof mass and parapet/sign risks) along with the 1 building that 'failed' 
+>    * if i tap on the buildings, there should be a dotted line between the buildiong on themap and the Risk before -> outcome table at the bottom (perhaps a switch on/off-able 'show which buildings' so the lines can be hidden too (remember user preferences should be remembered for future similar visuals)
+> * what exactly does that 43 mean? 
+> * one of the buildings i chose to brace is a red 75--did I correctly select to brace this one? if sho i should be made aware of that (rewarded) 
+>
+>
+> some measures to address UX refinement opportunities:
+>
+> * if i tap on the Missed 2 never flagged, perhaps in an info box you can pop-up what it looked like beore it got earthquake-affedted (from 2-3 views) w/ mini description of why it should've been flagged
+>
+>
+> re: space full
+>
+> * yet Park shows only 430 of 900 filled also schillfield was filled 600/600 from 1. West
+> * when i try again it just snaps to As godo as ideal and i'm not sure what happenned
+>
+>
+>
+> when i tap "here" during dispatch, nothing happens (am i supposed to do anything?)
+
+- R-P033-1 Never blame the player for risk types they were not yet taught:
+  untaught features are shown as new learning, not as misses; a failure caused
+  only by untaught types queues them for teaching next.
+- R-P033-2 Explain every reveal mark on the map (failed building, closed
+  street, braced/held, feature icon); the focused building pulses in a
+  distinct red.
+- R-P033-3 Overview: braced and failed buildings pulse on the map; tapping a
+  building or a card cell draws a dotted leader line between them; a
+  "Show links" toggle, remembered as a preference for similar visuals.
+- R-P033-4 Make the risk score (e.g. 43) self-explanatory: a 0–100 meter with
+  bands and the flag line.
+- R-P033-5 Reward a correct brace (high true risk) visibly.
+- R-P033-6 "Missed N" opens what the building looked like before the quake,
+  from 2–3 views, with a short reason per missed feature.
+- R-P033-7 Route debrief "Space full" names and marks the space that was full;
+  space labels say whose plan their numbers show.
+- R-P033-8 Try again shows what happened (replay, bar change, result), never
+  a silent snap.
+- R-P033-9 Dispatch "Here" is either actionable or does not look tappable.
+- R-P033-10 The player's game log can be inspected (confirm what was taught
+  in a given play).
