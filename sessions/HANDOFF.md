@@ -4,6 +4,51 @@ Newest first. Append a block when a session ends. See `sessions/README.md`.
 
 ---
 
+## S23 — Brace v0.5.0 / brace-hd 0.4.0: a fair, self-explanatory reveal — 2026-12-17 — status: merged, tagged locally
+
+P033 (owner playtest of the HD artifact, desktop Chrome at phone size, five
+screenshots): a building "failed" from parapet/sign and roof mass, types the
+owner did not recall being taught; three red ✕ that meant two things; "43"
+with no scale; no reward for bracing the only high-risk building (#3, 75);
+"Space full" drawn next to the Park ghost (Park had room, School field was
+the full one); Try again snapped; the dispatch "Here" hand did nothing. Built
+on `feature/brace-reveal-clarity` (worktree off `b936e3f`), merged no-ff into
+`claude/hopeful-goodall-dgplvg`. Design: `apps/brace/docs/design-reveal-clarity.md`.
+
+**What changed (shared, `apps/brace/src`):**
+- `reveal.js`: `taughtMask(game)` from the log (first ROUND skill + every
+  round's types; all five without rounds); features carry `taught`, buildings
+  `missed` (taught only) and `fresh`; honest `cardLine`s; `teachMask()`;
+  `REASON` and `BRACE_CALL` texts.
+- `adapt.js`: `skill.due` + `queueTeach()`; queued types are taught next, even
+  before the gate opens; `beforeCams()`. ROUND bytes carry `due` in the pace
+  byte (bits 2–6). `debrief.js`: `full`/`room` spaces, both fills, `trySame`,
+  `nextFix()`. `tele.js`: log v4 (`DEBRIEF` what 5), `gameDump()`.
+- `deck.js`: risk meter, NEW chips/callouts, overview cells + leader lines +
+  remembered "Show links", legend, before-views sheet, good-call badge and
+  confetti. `view.js`: `drawFailMark`, `drawBarrier`, `drawPulse`.
+- Both clients: the above wired in; Try again replay; dispatch "Here" moves
+  the token; Settings → Copy my last game; `brace.last` saved at the reveal.
+- HD: `World.snapshot()` renders the standing district for the before views;
+  build string `brace-hd 0.4.0 (sim 0.5.0)` (the HD artifact had none before).
+- `scripts/brace-log-inspect.mjs` decodes a copied game.
+
+**Surprises:**
+- The legend's screen-reader line ("Marks: Failed, …") replaced the reveal's
+  "1 failed" announcement inside the old test's 3 s window; the check is now
+  case-insensitive.
+- A partial dispatch fix can leave the score flat (an ICU group moved before
+  its power truck scores nothing); `nextFix` points at the biggest gain first.
+- The owner's "3" badge is the stage number (Earthquake = stage 3), not a level.
+
+**Open / next:** whether parapet/roof mass had been taught in the owner's
+game can only be read from their browser: ask them to use Settings → Copy my
+last game and run `node scripts/brace-log-inspect.mjs`. Real-phone check of
+the leader lines over the deck header and of the HD before-view render cost on
+a low-end phone (three full-scene renders on open).
+
+---
+
 ## S22 — Brace v0.4.0: show the ideal route and dispatch; Spot to 100% — 2026-12-17 — status: merged (MVP), HD on its own branch
 
 P032 (owner, after v0.3.0: "Very good"): route planning and dispatch must show

@@ -1106,7 +1106,7 @@ function rdOverlay(now) {
     const [x0, y] = P((s2.x0 + s2.x1) / 2, (s2.y0 + s2.y1) / 2, 0), x = Math.max(66, Math.min(W - 66, x0));
     const mine = rd.m.fill[s2.id], full = s2.id === fullSp, room = s2.id === roomSp;
     if (full || room) { c.save(); c.strokeStyle = full ? skin.ui['--bad'] : skin.ui['--good']; c.lineWidth = 3; c.setLineDash(full ? [] : [6, 4]);
-      c.beginPath(); c.ellipse(x, y + 4, 60, 31, 0, 0, 7); c.stroke(); c.restore(); }
+      c.beginPath(); c.ellipse(x, y + 4, 56, 30, 0, 0, 7); c.stroke(); c.restore(); }
     label(Wd().space[s2.kind], x, y - 14, full ? skin.ui['--bad'] : skin.ui['--good'], 13);
     label(`You ${mine} / ${s2.cap}${full ? ' full' : ''}`, x, y + 3, full ? skin.ui['--bad'] : '#1d232b', 11.5, 750);
     label(room ? `Ideal ${rd.m.idealFill[s2.id]} · room` : `Ideal ${rd.m.idealFill[s2.id]}`, x, y + 18, skin.ui['--good'], 10.5, 700);
