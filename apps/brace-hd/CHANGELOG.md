@@ -1,5 +1,24 @@
 # Changelog: Brace HD
 
+## [0.3.0] — 2026-12-17 (with brace-v0.4.0)
+P032 (show the ideal route and dispatch, point at the fix; let Spot reach 100%) in HD, on the shared
+sim and debrief model (`apps/brace/src/evac.js` `idealRoutes()`, `debrief.js`, `adapt.js` `showCam()`).
+### Added
+- Route debrief in 3D: the ideal route as a glowing, pulsing ribbon above the player's (steady under
+  reduced motion) with flowing dashes and an arrowhead on the 2D layer; a pointing hand anchored at the
+  first wrong corner (Turn here / Narrow = slow / Space full / Start here) and a 3D sparkle there; one
+  card per neighbourhood (You vs Ideal, Try again with the ghost still shown, "✓ Ideal route!").
+- Dispatch debrief: You → Best, one arrow per misplaced group or truck to a dashed slot, the hand on the
+  focused one, reasons as icons, You / ▶ Best replay, Try again with pulsing hints (REDO).
+- Spot to 100%: +30 s, Keep looking, Show me (camera flies to each target, 3D sparkle, hand + icon),
+  End round, progress ring and 100% celebration; same events and skill weights as the MVP.
+- Browser tests for all three, word limits, 44 px targets, MVP replay parity with the new events.
+### Changed
+- Route and triage panels brought in line with `apps/brace/docs/ux-principles.md`: an animated example
+  drawing and one short line instead of the instruction paragraph; lost supplies, patient needs and
+  destination supplies as icons; trucks show their supply icon.
+- The evacuation and dispatch result sheets are replaced by the debriefs.
+
 ## [0.2.0] — 2026-12-16 (merge `4afcc52`, with brace-v0.3.0)
 P031 (show which buildings were at risk, and why) and P030 (start easy, adapt) in HD.
 ### Added

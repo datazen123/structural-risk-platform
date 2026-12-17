@@ -35,8 +35,8 @@ estimated draw calls, <= 292,498 triangles.
 |---|---|
 | 1 Spot | 3D district built from a Blender kit (storey bays, shopfronts, open ground floors on columns, informal added storeys in a different material, rooftop tanks on legs where needed, parapets, signs, balconies, pilasters, stair bulkheads), people walking, cars driving on the left, birds, swaying trees. Tap bursts, synthesised sounds (off by default). |
 | 2 Score | Heat-map tint on every building (and Grove roof caps); the change event draws the new roof tank in the world; brace sparkle. |
-| 3 Route | Camera pulls back; shake; failed buildings pancake under a rubble mound; closed streets get debris piles (or flood water); glowing route ribbons; evacuees as figures and dots, coloured by neighbourhood. |
-| 4 Triage | Dusk light with windows and lamps lit; ambulances and supply trucks drive the open roads to each destination on Dispatch. |
+| 3 Route | Camera pulls back; shake; failed buildings pancake under a rubble mound; closed streets get debris piles (or flood water); glowing route ribbons; evacuees as figures and dots, coloured by neighbourhood. After Evacuate (0.3.0): the ideal route as a pulsing ghost ribbon, a hand at the first wrong corner, Try again. |
+| 4 Triage | Dusk light with windows and lamps lit; ambulances and supply trucks drive the open roads to each destination on Dispatch. After Dispatch (0.3.0): an arrow per misplaced group to where it should have gone, ▶ Best replay, Try again. |
 | End | Share card (canvas image of your district + stats), spoiler-free result text, "Daily #N" seed from the date (the Wordle loop), copy link with seed, copy labels JSON (downloads do not work in sandboxed artifacts). |
 
 **Skins.** City (temperate Japanese mid-rise: utility poles, kei vans, zebra
