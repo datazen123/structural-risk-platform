@@ -68,6 +68,26 @@ async function minTarget(page, sel) {
   for (const [w, h, id] of boxes) assert.ok(w >= 44 && h >= 44, `${id} is ${w}x${h}, under 44px`);
 }
 
+/** Show, don't tell (apps/brace/docs/ux-principles.md, same check as the MVP): no overlay text block over
+ *  25 words (About and .honest whitelisted); debrief and reveal cards, move chips and hand labels at most 8. */
+async function wordCheck(page, where) {
+  const bad = await page.evaluate(() => {
+    const vis = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+    const roots = [...document.querySelectorAll('#panel, #tools, #coach, #toast, #reveal, #rdeck, #rcmp, #timeup, .hand, .sheet .box')].filter(vis);
+    const own = (el) => { let t = ''; for (const n of el.childNodes) { if (n.nodeType === 3) t += n.textContent + ' '; else if (n.nodeType === 1 && getComputedStyle(n).display === 'inline') t += own(n) + ' '; } return t; };
+    const count = (t) => t.split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w)).length;
+    const out = [];
+    for (const r of roots) for (const el of [r, ...r.querySelectorAll('*')]) {
+      if (el.closest('#about, .honest') || !vis(el) || getComputedStyle(el).display === 'inline') continue;
+      const n = count(own(el));
+      if (n > 25) out.push(`${n} words: "${own(el).trim().replace(/\s+/g, ' ').slice(0, 90)}"`);
+    }
+    for (const c of document.querySelectorAll('#reveal .say, #rdeck .say, .dchip, .hand b')) { const n = count(c.textContent); if (n > 8) out.push(`card ${n} words: ${c.textContent}`); }
+    return out;
+  });
+  assert.deepEqual(bad, [], `text-heavy overlay in ${where}`);
+}
+
 /** Play all four stages through the UI. */
 async function playThrough(page, w, h) {
   await page.tap('#begin');
@@ -153,10 +173,16 @@ async function playThrough(page, w, h) {
   }
   assert.equal(await page.evaluate(() => window.__brace.game().routes.filter(Boolean).length), plans.length, 'every route drawn by tapping');
   await page.tap('#run');
-  await page.waitForSelector('#result:not([hidden])', { timeout: 3000 }).catch(() => page.tap('#skip'));
-  await page.waitForSelector('#result:not([hidden])');
-  await page.tap('#resnext');
+  await page.tap('#skip', { timeout: 1500 }).catch(() => {});
+  // v0.4.0: the route debrief (ghost ideal, pointer, cards) replaces the result sheet
+  await page.waitForSelector('#rdeck');
+  await wordCheck(page, 'route debrief');
+  while (await page.evaluate(() => { const r = window.__brace.routeDebrief(); return r.i < r.cards - 1; })) await page.tap('#rnext');
+  assert.equal(await page.textContent('#rgo'), 'Move the patients →');
+  await page.tap('#rgo');
   assert.equal(await stage(page), 'triage');
+  await wordCheck(page, 'triage');
+  assert.ok(await page.$$eval('#panel .need svg', (e) => e.length) >= 2, 'needs shown as icons');
   const plan = await page.evaluate(() => window.__brace.solve().assign);
   for (const [i, a] of plan.entries()) {
     if (a < 0) continue;
@@ -171,8 +197,9 @@ async function playThrough(page, w, h) {
   const r = await page.evaluate(() => window.__brace.game().summary());
   assert.equal(r.stage, 'done');
   assert.equal(r.triage.score, r.triage.best, 'solver plan placed through the UI scores the best');
-  await page.waitForSelector('#result:not([hidden])');
-  await page.tap('#resnext');
+  assert.ok(await page.isVisible('.dok'), 'a best-possible dispatch is celebrated');
+  assert.equal(await page.$$eval('.darrow', (e) => e.length), 0);
+  await page.tap('#dsum');
   await page.waitForSelector('#fexport');
   return r;
 }
@@ -256,3 +283,113 @@ test('frame rate (indicative only: headless SwiftShader, no GPU)', { skip }, asy
   } finally { await ctx.close(); }
 });
 void readFileSync;
+
+// ---------------------------------------------------------------- v0.4.0 (P032): the debriefs and Spot to 100% in 3D
+async function hdToRouteDebrief(page) {
+  await page.tap('#begin');
+  await page.tap('#mbtn'); await page.tap('#skipblock'); await page.tap('#resnext');
+  await page.tap('#ack');
+  await page.tap('#quake');
+  await page.waitForSelector('#reveal');
+  await page.tap('#rgo');
+  // the longest drawable route (up to 7 corners) for neighbourhood 1, the shortest for 2, none for 3
+  const rt = await page.evaluate(() => { const g = window.__brace.game(), d = g.d, bl = g.outcome.blocked;
+    const adj = d.nodes.map(() => []); for (const e of d.edges) if (!bl.has(e.id)) { adj[e.a].push(e.b); adj[e.b].push(e.a); }
+    const ent = new Set(d.spaces.flatMap((s) => s.entry));
+    let best = null; const go = (p) => { const u = p[p.length - 1]; if (p.length > 1 && ent.has(u)) { if (!best || p.length > best.length) best = p.slice(); return; } if (p.length > 7) return; for (const v of adj[u]) if (!p.includes(v)) go([...p, v]); };
+    go([d.hoods[0].node]);
+    const bfs = (s) => { const prev = { [s]: -1 }, q = [s]; while (q.length) { const u = q.shift(); if (ent.has(u)) { const p = []; for (let x = u; x !== -1; x = prev[x]) p.unshift(x); return p; } for (const v of adj[u]) if (!(v in prev)) { prev[v] = u; q.push(v); } } };
+    return [best, bfs(d.hoods[1].node), null]; });
+  for (const [hd, p] of rt.entries()) {
+    if (!p) continue;
+    await page.tap(`[data-hood="${hd}"]`);
+    for (const nid of p.slice(1)) { const [x, y] = await page.evaluate((n) => window.__brace.nodeXY(n), nid); await page.touchscreen.tap(x, y); }
+  }
+  assert.ok(await page.isVisible('#panel .howto svg'), 'route instruction is an example drawing');
+  await wordCheck(page, 'route panel');
+  await page.tap('#run');
+  await page.tap('#skip', { timeout: 1500 }).catch(() => {});
+  await page.waitForSelector('#rdeck');
+}
+for (const [w, h] of [[390, 844], [360, 800]]) {
+  test(`HD ${w}x${h}: route debrief (3D ghost ribbon + pointer at the first wrong corner, Try again to the ideal) and dispatch debrief (N arrows, best replay)`, { skip }, async () => {
+    const { ctx, page, errors } = await open(w, h, base + '?seed=777');
+    try {
+      await hdToRouteDebrief(page);
+      await wordCheck(page, 'route debrief');
+      assert.equal(await overflow(page), 0);
+      await minTarget(page, '#rdeck button');
+      await page.tap('#rnext');
+      await page.waitForFunction(() => window.__brace.settled());
+      const x = (await page.evaluate(() => window.__brace.routeDebrief())).hoods[0];
+      assert.ok(!['ideal', 'good'].includes(x.cue), `a poor route gets a cue (${x.cue})`);
+      await page.waitForFunction((n) => window.__brace.markers().some((m) => m.kind === 'pointer' && m.node === n), x.at);
+      assert.ok((await page.evaluate(() => window.__brace.markers())).some((m) => m.kind === 'ghost' && m.hood === 0), 'the ideal is drawn');
+      assert.ok(await page.evaluate(() => window.__braceHD.world().ghostMats.length >= 1), 'the ideal is a glowing ribbon in the 3D scene');
+      await page.tap('[data-try="0"]');
+      for (const nid of x.best.slice(1)) { const [px, py] = await page.evaluate((n) => window.__brace.nodeXY(n), nid); await page.touchscreen.tap(px, py); }
+      await page.waitForFunction(() => window.__brace.routeDebrief().hoods[0].tryIdeal);
+      await page.waitForFunction(() => /Ideal route!/.test(document.querySelector('#rpoint b')?.textContent || ''));
+      while (await page.evaluate(() => { const r = window.__brace.routeDebrief(); return r.i < r.cards - 1; })) await page.tap('#rnext');
+      await page.tap('#rgo');
+      assert.equal(await stage(page), 'triage');
+      const n = await page.evaluate(() => window.__brace.game().sc.tokens.length);
+      for (let i = 0; i < n; i++) {
+        if (i % 4 === 3) continue;
+        const k = await page.evaluate((i) => { const g = window.__brace.game(); for (let k = g.sc.dests.length - 1; k >= 0; k--) if (g.check(i, k).ok) return k; return -1; }, i);
+        if (k < 0) continue;
+        const chip = await page.evaluateHandle((i) => { const t = window.__brace.game().sc.tokens[i]; return [...document.querySelectorAll('#yard [data-tok]')].find((e) => { const u = window.__brace.game().sc.tokens[+e.dataset.tok]; return u.kind + u.type === t.kind + t.type; }); }, i);
+        if (!chip.asElement()) continue;
+        await chip.asElement().tap(); await page.tap(`[data-dest="${k}"] .h`);
+      }
+      await page.tap('#dispatch');
+      const dd = await page.evaluate(() => window.__brace.dispatchDebrief());
+      assert.ok(dd.moves.length >= 1);
+      await page.waitForSelector('.darrows');
+      assert.equal(await page.$$eval('.darrow', (e) => e.length), dd.moves.length, 'N arrows = N misplacements');
+      assert.ok(await page.$('#dpoint'));
+      await wordCheck(page, 'dispatch debrief');
+      await minTarget(page, '#panel button');
+      assert.equal(await overflow(page), 0);
+      await page.tap('[data-dv="best"]');
+      assert.equal(await page.$$eval('.pin.moved', (e) => e.length), dd.moves.length);
+      // the HD log still replays exactly in the MVP sim, debrief events and tries included
+      const s = await page.evaluate(() => window.__brace.game().summary());
+      const g = replay(Uint8Array.from(await page.evaluate(() => Array.from(window.__brace.game().bytes()))));
+      assert.deepEqual(g.summary(), s);
+      assert.equal(s.tries.length, 1);
+      assert.deepEqual(errors, []);
+    } finally { await ctx.close(); }
+  });
+}
+test('HD: Spot time-up offers +30 s / Keep looking / Show me / End round; Show me reaches 100%', { skip }, async () => {
+  const { ctx, page, errors } = await open(390, 844);
+  try {
+    await page.tap('#begin');
+    await page.waitForFunction(() => window.__brace.game().inRound && window.__brace.settled());
+    const t0 = await page.evaluate(() => window.__brace.game().round.targets[0]);
+    for (let k = 0; k < 3 && !(await page.evaluate((f) => window.__brace.game().found.has(f), t0)); k++) {
+      await page.waitForTimeout(300);
+      const [x, y] = await page.evaluate((f) => window.__brace.featureXY(f), t0);
+      await page.touchscreen.tap(x, y);
+    }
+    await page.evaluate(() => window.__brace.expire());
+    await page.waitForSelector('#timeup:not([hidden])');
+    assert.deepEqual(await page.$$eval('#timeup button', (b) => b.map((e) => e.textContent)), ['+30 s', 'Keep looking', 'Show me', 'End round']);
+    await minTarget(page, '#timeup button');
+    await wordCheck(page, 'time up');
+    await page.tap('#tushow');
+    for (let k = 0; k < 6 && await page.evaluate(() => window.__brace.game().inRound); k++) {
+      await page.waitForFunction(() => window.__brace.markers().some((m) => m.kind === 'show'));
+      const m = await page.evaluate(() => window.__brace.markers().find((m) => m.kind === 'show'));
+      await page.touchscreen.tap(m.x, m.y);
+      await page.waitForTimeout(150);
+    }
+    await page.waitForSelector('#result:not([hidden])');
+    const R = await page.evaluate(() => { const g = window.__brace.game(); return { why: g.rounds[0].why, st: g.roundStats() }; });
+    assert.equal(R.why, 'complete'); assert.equal(R.st.found, R.st.total);
+    assert.ok(await page.$('#resultbox .ring'));
+    assert.match(await page.textContent('#resultbox h2'), /100%/);
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+});
