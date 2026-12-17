@@ -1,5 +1,20 @@
 # Changelog: Brace HD
 
+## [0.4.0] — 2026-12-17 (with brace-v0.5.0)
+P033 in HD on the shared model and deck (`apps/brace/docs/design-reveal-clarity.md`).
+### Added
+- Everything in brace-v0.5.0's reveal, route and dispatch changes: NEW (untaught)
+  features, honest lines, risk meter, ring + barrier marks with a one-time legend
+  and "?" chip, pulsing braced/failed buildings and leader lines on the overview
+  ("Show links", remembered), good-call badges with a chime and a 3D burst,
+  named full space with your/ideal fills, Try again replay, actionable "Here".
+- Before views rendered by three.js: `World.snapshot()` draws the district
+  standing (no collapse, rubble or heat tint) from 2–3 cameras into the sheet's
+  canvases and restores the live scene at once.
+- The build string (`brace-hd 0.4.0 (sim 0.5.0)`, from package.json via Vite
+  `define`) in Settings and in "Copy my last game". Earlier HD builds showed
+  no version anywhere.
+
 ## [0.3.0] — 2026-12-17 (with brace-v0.4.0)
 P032 (show the ideal route and dispatch, point at the fix; let Spot reach 100%) in HD, on the shared
 sim and debrief model (`apps/brace/src/evac.js` `idealRoutes()`, `debrief.js`, `adapt.js` `showCam()`).

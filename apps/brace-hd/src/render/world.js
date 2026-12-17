@@ -691,6 +691,32 @@ export class World {
     this.dust.instanceMatrix.needsUpdate = true;
   }
 
+  /**
+   * "What it looked like before" (P033): render the district standing (no
+   * collapse, no rubble, no heat tint) from `cam` into a 2D canvas, cropped to
+   * its aspect from the centre of the full view. The live state is restored
+   * at once; the next frame draws as before. Returns the crop as fractions of
+   * the full view, so callers can place marks with cam.js project().
+   * @param {{tx:number,ty:number,yaw:number,pitch:number,dist:number}} cam @param {HTMLCanvasElement} out
+   */
+  snapshot(cam, out, W, H) {
+    const save = this.bldData.slice(), pv = this.post.visible, fv = this.fx.visible, rv = this.ribbons ? this.ribbons.visible : null;
+    for (let b = 0; b < this.NB; b++) { this.bldData[b * 4] = 0; this.bldData[b * 4 + 1] = 0; this.bldData[b * 4 + 2] = 0; this.bldData[(this.NB + b) * 4 + 3] = 0; }
+    this.bldTex.needsUpdate = true; this.post.visible = false; this.fx.visible = false;
+    this.setCam(cam, { x: 0, y: 0, w: W, h: H }, W, H, 0);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.render(this.scene, this.camera);
+    const cw = this.cv.width, ch = this.cv.height, oa = out.width / Math.max(1, out.height), ca = cw / ch;
+    let sw = cw, sh = ch;
+    if (ca > oa) sw = ch * oa; else sh = cw / oa;
+    const sx = (cw - sw) / 2, sy = (ch - sh) / 2;
+    out.getContext('2d').drawImage(this.cv, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    this.bldData.set(save); this.bldTex.needsUpdate = true;
+    this.post.visible = pv; this.fx.visible = fv; if (rv != null) this.ribbons.visible = rv;
+    this.renderer.shadowMap.needsUpdate = true;
+    return { x: sx / cw, y: sy / ch, w: sw / cw, h: sh / ch };
+  }
+
   render() {
     const t0 = performance.now();
     if (this.quality !== 'low') this.composer.render();

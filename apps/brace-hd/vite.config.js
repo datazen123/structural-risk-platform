@@ -20,8 +20,10 @@ const b64 = () => ({
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 export default defineConfig(({ mode }) => {
   const single = mode === 'single';
+  const pkg = JSON.parse(readFileSync(here('./package.json'), 'utf8'));
   return {
     base: './',
+    define: { __HD_VERSION__: JSON.stringify(pkg.version) },
     plugins: [b64()],
     assetsInclude: ['**/*.glb'],
     publicDir: single ? false : 'public',
