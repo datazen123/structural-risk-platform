@@ -82,6 +82,24 @@ less and 50 for 20 s or more. A hinted find scores 60 at half weight. A missed
 target scores 0. A wrong or empty tap scores 0 at half weight. A newly taught
 type starts at `max(50, mean − 16)`, which gives some transfer from the others.
 
+**Finds after the timer (v0.4.0, P032).** A round can go on past its timer
+(`EXTEND`): +30 s, untimed practice, or "show me". Those finds are weaker
+evidence (`EVIDENCE` in `src/adapt.js`; full note in
+[`design-ideal-debrief.md`](design-ideal-debrief.md)):
+
+| How it was found | o | weight |
+|---|---|---|
+| in time, unaided | 50–100 by search gap | full |
+| in time, hinted | 60 | half |
+| +30 s | 45 | half |
+| keep looking (practice) | 40 | quarter |
+| show me | 0 | full (the miss it was) |
+| never | 0 | full |
+
+Help never rates higher than finding it alone, and "show me" rates exactly like
+letting the timer run out. Pace uses in-time finds only; wrong taps during
+practice or show-me are not counted.
+
 **Level.** S is the mean r over taught types. The target level is the highest L
 with S ≥ {0, 58, 76, 94, 112}. It is capped at taught types + 1, and level 5
 needs all five types. The level moves at most ±1 per round. It goes up only if

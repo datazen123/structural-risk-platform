@@ -10,6 +10,7 @@ rights: `git push origin --tags`.
 | brace-v0.1.0 | `b95eb6e` | 2026-12-16 | First playable MVP: Spot (5 risk types at once), Score + heat map, Route, Triage; City + Grove skins | claude.ai artifact "Brace: Before the Quake (prototype)", version 1797428022-d274 |
 | brace-v0.2.0 | `dadf253` (merge of `feature/brace-adaptive`) | 2026-12-16 | Onboarding + adaptive difficulty: 15–20 s one-type tutorial with hint flash, short rounds adding one risk type at a time, per-type skill model (levels 1–5, persisted), telemetry v1 | claude.ai artifact "Brace: Before the Quake (prototype)", version 1797433915-5871 (2026-12-16) |
 | brace-v0.3.0 | `ca5aa12` (merge of `feature/brace-quake-reveal`) | 2026-12-16 | In-world quake reveal replaces the paragraph modal: outcome marks on a true-risk heat map, overview + per-building cards that fly the camera and pulse risk features in 3D, Before/After compare; show-don't-tell pass (risk bars, weight diagram, animated route example, supply icons); 25-word overlay limit in tests; REVEAL event (log v2). 64.2 KB gz single file, 92.6 KB gz deployed first visit | claude.ai artifact "Brace: Before the Quake (prototype)", version 1797465289-f0dd (2026-12-17) |
+| brace-v0.4.0 | merge of `feature/brace-ideal-debrief` (tag `brace-v0.4.0`) | 2026-12-17 | Ideal-route and dispatch debriefs that point at the fix (ghost route + hand at the first wrong corner; one arrow per misplaced group; best replay; Try again); Spot can always reach 100% (+30 s, Keep looking, Show me); weaker skill evidence for finds after the timer; log v3 | pending republish |
 
 ## Playtest log
 
@@ -23,6 +24,10 @@ rights: `git push origin --tags`.
   the map. "This needs to show me exactly which buildings were at higher risk, and
   why." Logged as P031; addressed in v0.3.0 (`docs/design-quake-reveal.md`,
   `docs/ux-principles.md`).
+- **2026-12-17, owner, v0.3.0:** "Very good." Wanted the route planning and the
+  dispatch to show the ideal and point at what to do instead, with minimal
+  words; and in Spot a way to keep going until 100%. Logged as P032; addressed
+  in v0.4.0 (`docs/design-ideal-debrief.md`).
 
 ## HD presentation tier (unversioned preview)
 

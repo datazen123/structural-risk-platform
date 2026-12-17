@@ -4,6 +4,44 @@ Newest first. Append a block when a session ends. See `sessions/README.md`.
 
 ---
 
+## S22 — Brace v0.4.0: show the ideal route and dispatch; Spot to 100% — 2026-12-17 — status: merged (MVP), HD on its own branch
+
+P032 (owner, after v0.3.0: "Very good"): route planning and dispatch must show
+the correct, ideal plan, intuitively, pointing at what the player should have
+done; and Spot must let the player keep going to 100%. Built on
+`feature/brace-ideal-debrief` (worktree), merged no-ff into
+`claude/hopeful-goodall-dgplvg`; HD follows on `feature/brace-hd-ideal-debrief`.
+
+**What changed (MVP, `apps/brace`):**
+- `evac.js`: `candidateRoutes()` (every route a player can draw) and
+  `idealRoutes()`, searched in the same integer flow sim; the player's plan is
+  always compared (ideal ≥ player, tested), brute-force optimal on small graphs
+  (tested). `triage.js`: `solve(sc, prefer)` returns the optimum nearest the
+  player's plan. `debrief.js` (pure, shared): `routeDebrief`, `triageDebrief`.
+- Route debrief: ghost ideal route, a hand at the first diverging corner with a
+  2–3 word cue, You vs Ideal per neighbourhood (others on the ideal), Try again.
+- Dispatch debrief: one arrow per misplaced token to a dashed slot, why as
+  icons, You / ▶ Best replay, Try again with pulsing hints.
+- Spot: +30 s / Keep looking / Show me / End round when time runs out or the
+  player stops; `EVIDENCE` weights in `adapt.js`; `showCam()`.
+- Log v3 (`ROUTE_TRY`, `DEBRIEF`, `REDO`, `EXTEND`); v0–2 decode.
+
+**Surprises:**
+- A per-neighbourhood "you vs ideal" count lies: routes share streets and open
+  spaces, so the ideal route for one neighbourhood can save fewer of *its*
+  people while saving more in total. Each card now compares everyone safe with
+  your route there and the ideal elsewhere; Try again is scored the same way.
+- An empty `.hand` (0×0, positioned by transform) is "not visible" to
+  Playwright; tests read the rendered-state manifest instead.
+- A loaded machine lets an idle auto-hint switch the tool between a test's
+  check and its tap; the scripted expert now retries.
+
+**Open / next:** real-phone playtest of the debriefs; the ideal search is
+~25 ms average, ~170 ms worst in Node (unmeasured on a low-end phone);
+the dispatch arrows get busy above ~6 moves (only the focused one is solid).
+
+---
+
 ## S21 — Brace v0.3.0: quake reveal, "show, don't tell" — 2026-12-16 — status: merged, tagged locally
 
 P031 (owner playtest of v0.2.0 on iPhone): the post-quake sheet was a

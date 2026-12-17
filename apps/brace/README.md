@@ -39,8 +39,8 @@ Four short stages, all touch-first, each about a minute or two.
 |---|---|---|
 | 1 Spot (short rounds) | A 15–20 s tutorial with one risk type and a flashed example, then rounds of about 20–40 s that each add at most one new type. Picks a type, taps it on the 3D block. Drag to pan; pinch/twist or the buttons to zoom/rotate. | Plans each round from a per-type skill estimate (levels 1–5, persisted). Hints after idle time or wrong taps. Resolves each tap against ground truth. Every tap is a label. Level 5 is the v0.1 full hunt. |
 | 2 Score | Acknowledges a change (new imagery: a rooftop tank appeared), inspects buildings, braces up to 3. | Re-scores the changed building (S16, "continuous integration for buildings"). Heat map by block average; neighbourhood averages; "detailed evaluation suggested" flag at 60+. |
-| 3 Route | Taps street corners from each neighbourhood's meeting point to an open space. | Deterministic hazard: buildings fail by their *true* score (found or not), bracing cuts that by 60%; debris closes the streets they face. A crowd-flow sim runs 10 minutes. |
-| 4 Triage ("herd the flock") | Drags or taps patient groups and supply trucks to two hospitals and a shelter. | Capacity, road closures, deadlines (ICU 15 min, surgery 25, dialysis 40), ICU needs power and dialysis needs water where the destination lacks them. Score is shown against the exact optimum. |
+| 3 Route | Taps street corners from each neighbourhood's meeting point to an open space. | Deterministic hazard: buildings fail by their *true* score (found or not), bracing cuts that by 60%; debris closes the streets they face. A crowd-flow sim runs 10 minutes, then shows the ideal plan and points at the first wrong corner (v0.4.0). |
+| 4 Triage ("herd the flock") | Drags or taps patient groups and supply trucks to two hospitals and a shelter. | Capacity, road closures, deadlines (ICU 15 min, surgery 25, dialysis 40), ICU needs power and dialysis needs water where the destination lacks them. Score is shown against the exact optimum, with an arrow for every group that should have gone elsewhere (v0.4.0). |
 
 Why these numbers: scores rank features roughly as FEMA P-154 rapid visual
 screening does (soft storey worst; vertical irregularity and pounding next;
@@ -48,6 +48,23 @@ parapets a falling hazard). Heavy rooftop mass is not a P-154 item and its
 evidence is weaker, so it weighs least (6). Everything else is a game number and
 is labelled as such on screen. A screening can only suggest a closer look; the
 game never says a building is safe.
+
+### Show the ideal; Spot to 100% (v0.4.0)
+
+Design: [`docs/design-ideal-debrief.md`](docs/design-ideal-debrief.md) (P032).
+
+- **Route debrief.** After Evacuate, the ideal plan (`idealRoutes()`, searched
+  in the same flow sim, never worse than yours) glows over your routes as an
+  animated ghost, and a hand points at the first corner where yours went
+  another way: Turn here, Narrow = slow, Space full, or Start here. One card
+  per neighbourhood with You vs Ideal bars; Try again redraws it with the hint
+  (practice; the result stands).
+- **Dispatch debrief.** After Dispatch, You → Best; one arrow per misplaced
+  group or truck to a dashed slot where it should have gone, the reason as
+  icons; ▶ Best flies the pins to the best plan; Try again pulses the hints.
+- **Spot to 100%.** When time runs out (or you stop) with risks unfound:
+  +30 s, Keep looking (no clock), Show me (the camera flies to each, you tap
+  it) or End round. Help counts as weaker evidence in the skill model.
 
 ### The quake reveal and "show, don't tell" (v0.3.0)
 
@@ -97,13 +114,14 @@ Full design, maths, tuning table and sources: [`docs/design-onboarding-dda.md`](
 | `src/config.js` | yes | Product name, label schema (GEM-style class names, P-154 flag) |
 | `src/district.js` | yes | Generator, district format, graph helpers |
 | `src/risk.js` | yes | Weights, scores, aggregates, change event, hazard outcome |
-| `src/evac.js` | yes | Route validation and integer crowd-flow sim |
+| `src/evac.js` | yes | Route validation, integer crowd-flow sim, drawable-route candidates, `idealRoutes()` |
 | `src/triage.js` | yes | Scenario, placement rules, evaluation, exact solver |
 | `src/cam.js` | yes | Orbit camera, projection, quantisation, tap resolution |
 | `src/tele.js` | yes | Binary event log, base64, COCO-style export |
 | `src/adapt.js` | yes | Skill model, round configs, round planner, tutorial seed, camera framing |
 | `src/game.js` | yes | The state machine; `apply(event)` and `replay(bytes)` |
 | `src/reveal.js` | yes | Quake reveal model from sim outputs: overview bands, failed and held cards, card lines |
+| `src/debrief.js` | yes | Route debrief (ideal vs player, divergence corner and cue) and dispatch debrief (misplaced tokens, why) |
 | `src/deck.js` | DOM | Reveal deck, stacked risk bar, weight diagram, supply icons (shared with HD; injects its CSS) |
 | `src/skins.js` | yes | City and Grove skins |
 | `src/view.js` | DOM | Canvas 2D renderer |
@@ -200,12 +218,18 @@ event   kind:u8 t:u16le(deciseconds) payload:u8*
  12 HINT      fid why                                      0 flash for a new type, 1 idle, 2 wrong taps
  13 END_ROUND why                                          1 timeout, 2 player
  14 REVEAL    bid                                          quake-reveal card viewed (254 overview, 255 held); no state change
+ 15 ROUTE_TRY hood space n node*n                          practice redraw after the route debrief; never changes the result
+ 16 DEBRIEF   what idx                                     debrief card viewed (0/1 route, 2/3 dispatch, 4 best replay)
+ 17 REDO                                                   re-open the dispatch with hints (first score kept)
+ 18 EXTEND    mode                                         Spot round past its timer: 1 +30 s, 2 practice, 3 show me
 ```
 
 Labels and COCO annotations carry `hinted: true` when the game showed that
 feature first; weight those lower as training signal. v0 logs still decode.
 
-Log version 2 (v0.3.0) adds REVEAL; version 0 and 1 logs still decode.
+Log version 2 (v0.3.0) adds REVEAL; version 3 (v0.4.0) adds ROUTE_TRY,
+DEBRIEF, REDO and EXTEND, and labels found after the timer carry `mode`
+(COCO: `assist`, `practice`). Versions 0–2 still decode.
 A full session is about 200–400 bytes (C1 allows 8 KB). `replay(bytes)`
 rebuilds the game; a unit test replays 24 whole sessions bit-exactly. The
 skin is recorded in the header as metadata only.

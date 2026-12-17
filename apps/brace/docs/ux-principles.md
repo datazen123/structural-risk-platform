@@ -17,6 +17,7 @@ building, or as a diagram. Words only label what is drawn.
 | Reveal cards: at most **8 words** of free text per card, besides labels (building id, feature names, numbers). | Same test, on `.rcard .say`. |
 | Every outcome is visible on the map: each failed building has an on-map marker, each braced building that held has one, each closed street has a red ×. | `__brace.markers()` (rendered-state manifest) is compared with the sim's outcome in the browser test. |
 | Nothing covers the map when the outcome is revealed. The deck uses at most 45% of the screen height. | Browser test: the deck's top edge is below 55% of the viewport; every failed marker is above it. |
+| Debriefs point, they don't explain (P032): the ideal route is drawn on the map with a hand at the first wrong corner; each misplaced dispatch gets an arrow to where it should have gone. Debrief cards, move chips and hand labels: at most **8 words**. | Browser tests: a `pointer` marker at the divergence corner and a `ghost` marker per shown ideal route (`__brace.markers()`); `.darrow` count = misplacements; `wordCheck()` covers `#rdeck .say`, `.dchip`, `.hand b`. |
 | Don't print a zero ("0 streets are closed"). If there is nothing to show, show nothing. | Reviewed in screenshots; the reveal header omits zero counts. |
 
 **Whitelist.** Honesty text may run longer because its wording is load-bearing
