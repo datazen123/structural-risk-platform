@@ -4,6 +4,51 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-17
+Owner playtest P033 (HD build, desktop Chrome at phone size): a building
+"failed" from risk types never taught; three red ✕ meant different things;
+"43" had no scale; a correct brace went unrewarded; "Space full" pointed at
+the space with room; Try again snapped; the dispatch "Here" hand did nothing.
+Design: `docs/design-reveal-clarity.md`.
+### Added
+- Fairness: `taughtMask()` (from the log) marks each reveal feature taught or
+  not; untaught features show as NEW and never count as missed; a failure
+  caused only by untaught types queues them (`teachMask`, `skill.due`,
+  `queueTeach`) and the next round teaches them first, gate or not.
+- Honest card lines: below the flag line "Moderate risk · failed anyway" /
+  "Low risk · failed by chance"; "Missed N · never flagged" only when the
+  taught types alone would have reached the flag line.
+- Risk meter: 0–100 with band zones, "Flag 60 · High", base and feature
+  segments with icons (spotted / missed / new), "43/100" in band colour.
+- Marks: failed building = large red ring + ✕ (slow red/white pulse when
+  focused); closed street = striped barrier (everywhere); one-time legend per
+  marker kind (`brace.pref.legend`) and a "?" chip.
+- Overview: braced and failed buildings pulse; tap a cell or a building for a
+  dotted leader line between them; "Show links" toggle, remembered
+  (`brace.pref.links`) and shared with the dispatch arrows.
+- Braced card: each building by its true band; high = "✓ Good call" with a
+  star and confetti, moderate "Helped", low "Low risk".
+- Before views: the failed card's line opens a sheet with the building
+  standing from the front, a corner and above (`beforeCams`), unspotted
+  features circled, one ≤ 8-word reason each (`REASON`).
+- Route debrief: the full space is named ("School field full"), ringed red with
+  "You 600 / 600 full", the ideal's space "Ideal 430 · room", a dashed arrow
+  from the corner; every space label shows yours and the ideal's fill. Try
+  again replays the new plan's flow, grows the bar, then names the result
+  ("✓ Same as ideal" / "✓ As good as ideal").
+- Dispatch "Here": tap the hand, the misplaced pin or its slot to move it
+  (animated), the You bar follows, the next best move is focused
+  (`nextFix`); practice only, the first score stands.
+- Settings → "Copy my last game" (`gameDump`: build, rounds with taught types,
+  skill, log) to the clipboard with a textarea fallback; `brace.last` is also
+  saved when the reveal opens; `scripts/brace-log-inspect.mjs` decodes it.
+- Log version 4: `DEBRIEF` what 5 ("Here" move); queued types in the ROUND
+  skill's pace byte (bits 2–6). Versions 0–3 still decode.
+### Changed
+- `riskBar()` is the meter everywhere (score panel, How it's scored).
+- On the reveal overview a map tap first links a building; a second tap opens
+  its card.
+
 ## [0.4.0] — 2026-12-17 (merge `3324537`)
 Owner playtest P032: "the dispatch and the route planning must also show the
 correct, ideal route ... pointing at what they should've done", and Spot gave
