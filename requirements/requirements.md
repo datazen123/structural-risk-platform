@@ -527,3 +527,29 @@ an escape route from each neighbourhood to open space. [Plan the routes]".
 
 > Note, 2026-12-16: built in brace-v0.3.0 (`apps/brace/src/reveal.js`,
 > `apps/brace/src/deck.js`, rule in `apps/brace/docs/ux-principles.md`).
+
+## P032 — 2026-12-17 — Brace: show the ideal route and dispatch; let Spot reach 100%
+
+Context: the owner played Brace v0.3.0 (quake reveal) and approved it ("Very
+good"). Note: "social risk" is a speech-to-text slip for "structural risk";
+"100 hundred%" means 100%.
+
+> Very good and now the dispatch and the route planning must also show show the correct an ideal route to train the person and you need. They need to show it in a very very intuitive way but minimal words you gotta actually show while pointing at what they should've done.
+>
+> Also, when it comes to identifying structural risk, I wasn't given up an opportunity to actually identify all the other risks so there should be an option to take more take a little bit more time to try and identify the structural risks so that I could get that one identify social risk part I wasn't given an opportunity to get 100 hundred%
+
+- R-P032-1 After Evacuate, show the correct, ideal route for each
+  neighbourhood, computed (not hand-made) and never worse than the player's.
+- R-P032-2 After Dispatch, show the ideal dispatch: where each misplaced group
+  or supply truck should have gone, and why.
+- R-P032-3 Show it intuitively with minimal words: draw it on the map/panel and
+  point at what the player should have done (the first wrong turn; the wrong
+  destination). Training purpose: the player can try again with the hint.
+- R-P032-4 Spot: when time runs out with risks unfound, offer more time to keep
+  identifying structural risks.
+- R-P032-5 Spot: the player must be able to reach 100% in every round (more
+  time, untimed practice, or being shown the rest and confirming it).
+- R-P032-6 (implied, standing) The adaptive skill model must not be fooled by
+  help: finds after the timer count as weaker evidence.
+
+> Note, 2026-12-17: building in brace-v0.4.0 (`apps/brace/docs/design-ideal-debrief.md`).
