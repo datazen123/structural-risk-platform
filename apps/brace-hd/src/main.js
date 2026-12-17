@@ -1523,6 +1523,7 @@ function showResult(html, btn, next) {
   $('resnext').focus({ preventScroll: true });
 }
 function exportLabels() {
+  if (typeof exportHead === 'function') exportHead();
   $('exporttext').value = JSON.stringify(game ? cocoExport(game) : JSON.parse(store.get('brace.labels') || '{}'), null, 1);
   $('exportsheet').hidden = false;
 }
@@ -1551,11 +1552,19 @@ function setSound(v) {
 $('sbtn').onclick = () => setSound(!sound.on);
 $('mbtn').onclick = () => { segs(); $('settings').hidden = false; setPaused(true, true); };
 $('export').onclick = () => { $('settings').hidden = true; exportLabels(); };
+/** The export sheet's heading and line (it serves labels, results and the game log). */
+let exportDefault = null;
+function exportHead(h, p) {
+  const sh = $('exportsheet'), H2 = sh.querySelector('h2'), P0 = sh.querySelector('p');
+  if (!exportDefault) exportDefault = [H2.textContent, P0.textContent];
+  H2.textContent = h ?? exportDefault[0]; P0.textContent = p ?? exportDefault[1];
+}
 /** "Copy my last game" (P033): the log, the skill and what each round taught, as JSON on the clipboard (textarea fallback: the artifact sandbox blocks downloads). */
 $('copylog').onclick = async () => {
   if (game && game.log.length && (game.outcome || game.stage === 'done')) saveLocal();
   let last = null; try { last = JSON.parse(store.get('brace.last') || 'null'); } catch { last = null; }
   const txt = JSON.stringify(gameDump(last, skill, BUILD), null, 1);
+  exportHead('Your last game', 'The event log and what each round taught. On this device only; nothing is sent.');
   $('exporttext').value = txt; $('settings').hidden = true; $('exportsheet').hidden = false;
   try { await navigator.clipboard.writeText(txt); toast('Copied your last game', 'good'); } catch { $('exporttext').select(); toast('Select all and copy'); }
 };
