@@ -445,10 +445,12 @@ export class World {
 
 
   // -------------------------------------------------------------- routes, crowds, convoys
-  /** Glowing ribbons along routes. @param {{pts:number[][], col:string, dash?:boolean}[]} list (sim x,y) */
+  /** Glowing ribbons along routes. ghost: the ideal route of a debrief (P032), wider, on top, pulsing
+   *  (steady when quiet). @param {{pts:number[][], col:string, dash?:boolean, ghost?:boolean, w?:number}[]} list (sim x,y) */
   setRibbons(list) {
     if (this.ribbons) { this.fx.remove(this.ribbons); this.ribbons.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); }
     this.ribbons = new Object3D();
+    this.ghostMats = [];
     for (const r of list) {
       if (r.pts.length < 2) continue;
       const pos = [], idx = [];
@@ -457,7 +459,7 @@ export class World {
         const [ax, ay] = r.pts[i], [bx, by] = r.pts[i + 1];
         const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1, nx = -dy / L * w / 2, ny = dx / L * w / 2;
         const ex = dx / L * w / 2, ey = dy / L * w / 2;      // overlap the joints
-        const z = ROAD_Z + 0.22 + i * 0.002;
+        const z = ROAD_Z + 0.22 + (r.ghost ? 0.12 : 0) + i * 0.002;
         const b = pos.length / 3;
         for (const [x, y] of [[ax - ex + nx, ay - ey + ny], [ax - ex - nx, ay - ey - ny], [bx + ex - nx, by + ey - ny], [bx + ex + nx, by + ey + ny]]) pos.push(x, z, -y);
         idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
@@ -465,8 +467,9 @@ export class World {
       const g = new BufferGeometry();
       g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
       g.setIndex(idx); g.computeVertexNormals();
-      const m = new MeshBasicMaterial({ color: new Color(r.col).multiplyScalar(r.dash ? 1.0 : 1.5), toneMapped: false, transparent: true, opacity: r.dash ? 0.6 : 0.95, depthWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
-      const mesh = new Mesh(g, m); mesh.renderOrder = 2;
+      const m = new MeshBasicMaterial({ color: new Color(r.col).multiplyScalar(r.ghost ? 1.8 : r.dash ? 1.0 : 1.5), toneMapped: false, transparent: true, opacity: r.ghost ? 0.85 : r.dash ? 0.45 : 0.95, depthWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+      if (r.ghost) this.ghostMats.push(m);
+      const mesh = new Mesh(g, m); mesh.renderOrder = r.ghost ? 3 : 2;
       this.ribbons.add(mesh);
     }
     this.fx.add(this.ribbons);
@@ -620,6 +623,7 @@ export class World {
     this.#ambient(dt);
     this.#fx(dt);
     this.#convoyStep(dt);
+    if (this.ghostMats) for (const m of this.ghostMats) m.opacity = this.quiet ? 0.85 : 0.6 + 0.35 * (0.5 + 0.5 * Math.sin(this.time * 4.5));
     if (extra) extra(this);
   }
 

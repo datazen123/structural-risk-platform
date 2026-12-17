@@ -114,7 +114,7 @@ const deckCSS = `
 .darrow.on{stroke-width:4;opacity:1;stroke-dasharray:9 6;animation:darrowflow 1s linear infinite}
 @keyframes darrowflow{to{stroke-dashoffset:-24}}
 .pin.wrong{box-shadow:0 0 0 3px var(--bad,#b42318)}
-.pin.slot{background:var(--panel,#fff);color:var(--c);border:2.5px dashed var(--c);box-shadow:none}
+.pin.slot{background:var(--panel,#fff);color:var(--c);border:2.5px dashed var(--c);box-shadow:none;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;vertical-align:top}
 .pin.slot svg{color:var(--c)}
 .pin.moved{box-shadow:0 0 0 3px var(--good,#2f7d5b)}
 .pin.hint,.tok.hint{animation:pinhint .8s ease-in-out infinite alternate}

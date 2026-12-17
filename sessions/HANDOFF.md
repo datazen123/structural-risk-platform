@@ -36,6 +36,12 @@ done; and Spot must let the player keep going to 100%. Built on
 - A loaded machine lets an idle auto-hint switch the tool between a test's
   check and its tap; the scripted expert now retries.
 
+**HD (brace-hd 0.3.0, `feature/brace-hd-ideal-debrief`):** the same three
+features on the shared sim; the ideal route is a pulsing ghost ribbon in the
+3D scene (`World.setRibbons({ghost})`), the hand and a sparkle mark the
+corner; the route and triage panels lost their instruction paragraphs
+(example drawing, supply icons). worldlint: 0 errors.
+
 **Open / next:** real-phone playtest of the debriefs; the ideal search is
 ~25 ms average, ~170 ms worst in Node (unmeasured on a low-end phone);
 the dispatch arrows get busy above ~6 moves (only the focused one is solid).
