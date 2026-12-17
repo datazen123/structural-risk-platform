@@ -84,6 +84,59 @@ const deckCSS = `
 .wdiag .wv{font-weight:750;font-variant-numeric:tabular-nums;text-align:right}
 .ex{display:block;margin:2px auto 8px}
 .need-ic{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;vertical-align:-4px}
+/* v0.4.0 debriefs (P032): you-vs-ideal bars, the pointing hand, dispatch arrows, progress ring */
+.vs{display:grid;grid-template-columns:auto 1fr auto;gap:5px 8px;align-items:center;font-size:12.5px;font-weight:700;margin:2px 0 4px}
+.vs .vb{height:13px;border-radius:4px;background:var(--line,#ddd);overflow:hidden}
+.vs .vb i{display:block;height:100%;background:var(--c,var(--accent,#c2410c))}
+.vs .vb.best i{background:repeating-linear-gradient(135deg,var(--good,#2f7d5b) 0 6px,color-mix(in srgb,var(--good,#2f7d5b) 60%,#fff) 6px 9px)}
+.vs .vn{font-variant-numeric:tabular-nums;text-align:right;min-width:30px}
+.vs .vk{display:flex;align-items:center;gap:4px}
+.cue{font-size:11.5px;font-weight:750;padding:2px 8px;border-radius:999px;background:var(--warn,#b7791f);color:#fff;white-space:nowrap}
+.cue.ok{background:var(--good,#2f7d5b)}
+.reveal .rrow{display:flex;align-items:center;gap:8px;margin-top:6px}
+.reveal .rrow .say{flex:1;margin:0}
+.reveal .rrow .btn{min-height:44px;padding:0 12px;font-size:13.5px;flex:none}
+.rmini{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:4px}
+.rmini>span{background:var(--chip,#fff);border-radius:10px;padding:4px 6px;font-size:12px;font-weight:700;display:flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
+.rmini .hd{width:18px;height:18px;border-radius:50%;background:var(--c);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;flex:none}
+.hand{position:absolute;left:0;top:0;width:0;height:0;z-index:5;pointer-events:none}
+.hand .hr{position:absolute;left:-22px;top:-22px;width:44px;height:44px;border-radius:50%;border:3px solid var(--c,#f59e0b);animation:handring 1.1s ease-out infinite}
+.hand .hd2{position:absolute;left:-23px;top:-23px;width:46px;height:46px;border-radius:50%;border:3px solid var(--c,#f59e0b);background:color-mix(in srgb,var(--c,#f59e0b) 18%,transparent)}
+.hand svg{position:absolute;left:-7px;top:3px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4));animation:handbob .8s ease-in-out infinite alternate}
+.hand b{position:absolute;left:0;bottom:30px;transform:translateX(-50%);white-space:nowrap;background:var(--c,#f59e0b);color:#fff;font-size:12.5px;font-weight:800;
+  padding:4px 10px;border-radius:999px;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.hand.ok{--c:var(--good,#2f7d5b)}
+.hand .fic2{position:absolute;left:-17px;top:-17px;width:34px;height:34px;border-radius:50%;background:var(--panel,#fff);display:flex;align-items:center;justify-content:center;color:var(--c)}
+@keyframes handring{from{transform:scale(.55);opacity:1}to{transform:scale(1.6);opacity:0}}
+@keyframes handbob{from{transform:translate(0,0)}to{transform:translate(-5px,-7px)}}
+.darrows{position:absolute;left:0;top:0;pointer-events:none;overflow:visible;z-index:2}
+.darrow{fill:none;stroke:var(--bad,#b42318);stroke-width:2;opacity:.2;stroke-dasharray:5 5}
+.darrow.on{stroke-width:4;opacity:1;stroke-dasharray:9 6;animation:darrowflow 1s linear infinite}
+@keyframes darrowflow{to{stroke-dashoffset:-24}}
+.pin.wrong{box-shadow:0 0 0 3px var(--bad,#b42318)}
+.pin.slot{background:var(--panel,#fff);color:var(--c);border:2.5px dashed var(--c);box-shadow:none}
+.pin.slot svg{color:var(--c)}
+.pin.moved{box-shadow:0 0 0 3px var(--good,#2f7d5b)}
+.pin.hint,.tok.hint{animation:pinhint .8s ease-in-out infinite alternate}
+@keyframes pinhint{from{box-shadow:0 0 0 2px var(--bad,#b42318)}to{box-shadow:0 0 0 6px color-mix(in srgb,var(--bad,#b42318) 40%,transparent)}}
+.dest.hintdest{border-color:var(--good,#2f7d5b);border-style:dashed;box-shadow:inset 0 0 0 1.5px var(--good,#2f7d5b)}
+.drow{display:flex;gap:8px;align-items:center;margin:6px 0 2px}.drow .seg{margin:0}
+.dstep{display:flex;align-items:center;gap:6px;margin:6px 0 8px}
+.dstep .dchip{flex:1;min-width:0}
+.dstep .dl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dstep .dn{font-size:12px;color:var(--ink3,#888);font-variant-numeric:tabular-nums}
+.dchip{min-height:44px;display:inline-flex;align-items:center;gap:5px;padding:3px 9px 3px 4px;border-radius:12px;background:var(--chip,#fff);
+  border:1.5px solid var(--line,#ddd);font-size:12.5px;font-weight:700;color:var(--ink,#222)}
+.dchip.on{border-color:var(--bad,#b42318);box-shadow:inset 0 0 0 1.5px var(--bad,#b42318)}
+.dchip .dot{width:26px;height:26px;border-radius:50%;background:var(--c);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;flex:none}
+.dchip .dot svg{color:#fff}
+.dchip .why{display:inline-flex;align-items:center;gap:2px;color:var(--bad,#b42318)}
+.dok{display:flex;align-items:center;gap:8px;font-weight:800;color:var(--good,#2f7d5b);font-size:15px;margin:6px 0 8px}
+.dok i{width:30px;height:30px;border-radius:50%;background:var(--good,#2f7d5b);color:#fff;display:flex;align-items:center;justify-content:center;font-style:normal;animation:deckburst .5s cubic-bezier(.2,1.6,.4,1)}
+@keyframes deckburst{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+.ring{display:block}
+.ring .rt{font-weight:800;font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){.hand .hr,.hand svg,.darrow,.pin.hint,.tok.hint,.dok i{animation:none}.hand .hr{opacity:.9;transform:none}}
 @media (prefers-reduced-motion:reduce){.reveal .rtrack{transition:none}.calls .call{animation:none}.shake{animation:none}}
 `;
 /** Insert the shared CSS once. */
@@ -139,16 +192,18 @@ export class Deck {
   get height() { return this.el ? this.el.offsetHeight : 0; }
   get allSeen() { return this.seen.size >= this.cards.length; }
 
-  /** @param {ReturnType<import('./reveal.js').revealModel>} model */
-  show(model) {
+  /** @param {{cards:object[]}} model @param {number} [at] card to open on @param {boolean} [keepSeen] */
+  show(model, at = 0, keepSeen = false) {
+    const seen = keepSeen ? this.seen : new Set();
     this.close();
     deckStyles(this.host.ownerDocument);
-    this.cards = model.cards; this.seen = new Set(); this.i = 0;
+    this.cards = model.cards; this.seen = seen; this.i = at;
     const W = this.o.words(), n = this.cards.length, noun = W.building;
     const el = this.host.ownerDocument.createElement('div');
-    el.className = 'reveal'; el.id = 'reveal';
-    el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'What happened, building by building');
+    el.className = 'reveal' + (this.o.cls ? ' ' + this.o.cls : ''); el.id = this.o.id || 'reveal';
+    el.setAttribute('role', 'region'); el.setAttribute('aria-label', this.o.label || 'What happened, building by building');
     const cardHtml = (c, i) => {
+      if (this.o.render) return this.o.render(c, i, n);
       const k = `<span class="rk">${i + 1}/${n}</span>`;
       if (c.kind === 'overview') {
         const heat = this.o.heat ? this.o.heat() : ['#a7cfb0', '#f2cf7a', '#e8794f'];
@@ -175,19 +230,22 @@ export class Deck {
       <div class="rnav"><button class="ibtn" id="rprev" type="button" aria-label="Previous card">‹</button><div class="dots" aria-hidden="true">${this.cards.map(() => '<i></i>').join('')}</div><button class="ibtn" id="rnext" type="button" aria-label="Next card">›</button><button class="btn go" id="rgo" type="button"></button></div>`;
     this.host.appendChild(el);
     this.el = el;
+    if (this.o.compare !== false) {
     const cmp = this.host.ownerDocument.createElement('div');
     cmp.className = 'rcmp'; cmp.id = 'rcmp'; cmp.setAttribute('role', 'group'); cmp.setAttribute('aria-label', 'Risk map');
     cmp.innerHTML = '<button type="button" data-m="before" aria-pressed="false">Before</button><button type="button" data-m="after" aria-pressed="true">After</button>';
     cmp.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => this.compare(b.getAttribute('data-m'))));
     this.host.appendChild(cmp);
     this.cmp = cmp;
+    }
+    if (this.o.bind) this.o.bind(el);
     el.querySelector('#rprev').addEventListener('click', () => this.go(this.i - 1));
     el.querySelector('#rnext').addEventListener('click', () => this.go(this.i + 1));
     el.querySelector('#rgo').addEventListener('click', () => { const d = this.o.onDone; this.close(); d && d(); });
-    el.querySelectorAll('.rcard').forEach((c) => c.addEventListener('click', () => { if (this.dragged || performance.now() - (this.dragEnd || 0) < 350) return; this.go(+c.getAttribute('data-i'), true); }));
+    el.querySelectorAll('.rcard').forEach((c) => c.addEventListener('click', (ev) => { if (ev.target.closest('button') || this.dragged || performance.now() - (this.dragEnd || 0) < 350) return; this.go(+c.getAttribute('data-i'), true); }));
     this.swipe(el.querySelector('.rtrack'));
     this.host.ownerDocument.addEventListener('keydown', this.onKey);
-    this.go(0, true);
+    this.go(at, true);
   }
   /** Pointer swipe on the track (works for touch and mouse; vertical scroll stays native). */
   swipe(tr) {
@@ -224,11 +282,12 @@ export class Deck {
     /** @type {HTMLButtonElement} */ (this.el.querySelector('#rprev')).disabled = i === 0;
     /** @type {HTMLButtonElement} */ (this.el.querySelector('#rnext')).disabled = i === this.cards.length - 1;
     const go = this.el.querySelector('#rgo');
-    go.textContent = this.allSeen ? 'Plan the routes →' : 'Skip';
+    go.textContent = this.o.goText ? this.o.goText(this.allSeen) : this.allSeen ? 'Plan the routes →' : 'Skip';
     go.className = 'btn go' + (this.allSeen ? '' : ' alt');
     if (quiet || !moved) return;
     const c = this.cards[i];
     this.o.onFocus && this.o.onFocus(c, i, first);
+    if (this.o.say) { this.o.announce && this.o.announce(this.o.say(c, i)); return; }
     const W = this.o.words();
     if (this.o.announce) this.o.announce(c.kind === 'failed'
       ? `${deckCap(W.building)} ${c.b.bid} failed. Risk ${c.b.risk}. ${c.b.missed ? `Missed: ${c.b.feats.filter((f) => !f.spotted).map((f) => W.feature[f.cls].toLowerCase()).join(', ')}.` : 'You spotted every risk.'}`
@@ -255,3 +314,27 @@ const deckSup = {
 /** @param {'power'|'water'|'food'} type */
 export const supplyIcon = (type, size = 16) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${deckSup[type] || ''}</svg>`;
+
+/** Two bars, "You" against "Ideal" (or "Best"), on one scale (P032). */
+export function deckVs(you, best, max, o = {}) {
+  const pc = (v) => Math.max(0, Math.min(100, Math.round((v / Math.max(1, max)) * 100)));
+  return `<div class="vs" role="img" aria-label="${o.you || 'You'} ${you}, ${o.best || 'ideal'} ${best}${o.unit ? ' ' + o.unit : ''}">
+    <span class="vk">${o.you || 'You'}</span><span class="vb" style="--c:${o.col || 'var(--accent,#c2410c)'}"><i style="width:${pc(you)}%"></i></span><span class="vn">${you}</span>
+    <span class="vk">${o.best || 'Ideal'}</span><span class="vb best"><i style="width:${pc(best)}%"></i></span><span class="vn">${best}</span></div>`;
+}
+/** The pointing hand: a pulsing ring at the spot, a hand under it, a short label above. */
+export function deckHand(label, o = {}) {
+  return `<div class="hand ${o.ok ? 'ok' : ''}" ${o.id ? `id="${o.id}"` : ''} ${o.col ? `style="--c:${o.col}"` : ''} aria-hidden="true">${o.icon ? `<span class="fic2">${o.icon}</span>` : ''}<span class="hr"></span><span class="hd2"></span>
+    <svg viewBox="0 0 30 36" width="30" height="36"><path d="M8 2c1.7 0 3 1.3 3 3v10l1-.2V12c0-1.6 1.3-2.8 2.9-2.8s2.9 1.3 2.9 2.8v1.4c.5-.9 1.4-1.4 2.5-1.4 1.6 0 2.8 1.3 2.8 2.8v1.6c.5-.6 1.3-1 2.1-1 1.6 0 2.8 1.3 2.8 2.8V26c0 5.5-4.5 10-10 10h-3c-3.3 0-6.3-1.7-8.1-4.4L1.6 23.5c-.9-1.3-.6-3 .7-3.9 1.2-.8 2.8-.6 3.7.5L5 21V5c0-1.7 1.3-3 3-3z" fill="#fff" stroke="#1d2125" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    ${label ? `<b>${label}</b>` : ''}</div>`;
+}
+/** Progress ring "found / total" with the percentage inside. */
+export function deckRing(found, total, size = 64) {
+  const r = size / 2 - 5, c = 2 * Math.PI * r, pct = total ? Math.round((found / total) * 100) : 100;
+  return `<svg class="ring" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="${found} of ${total} found, ${pct} percent">
+    <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--line,#ddd)" stroke-width="7"/>
+    <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${pct >= 100 ? 'var(--good,#2f7d5b)' : 'var(--accent,#c2410c)'}" stroke-width="7" stroke-linecap="round"
+      stroke-dasharray="${((c * pct) / 100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
+    <text class="rt" x="50%" y="47%" text-anchor="middle" dominant-baseline="middle" font-size="${size * 0.22}" fill="currentColor">${found}/${total}</text>
+    <text x="50%" y="70%" text-anchor="middle" dominant-baseline="middle" font-size="${size * 0.15}" fill="currentColor" opacity=".7">${pct}%</text></svg>`;
+}

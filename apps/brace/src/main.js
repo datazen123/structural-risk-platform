@@ -2,17 +2,19 @@
 // touches into quantised events, feeds them to game.apply(), and draws.
 import { Game, BRACES } from './game.js';
 import { View, fitCam, heatColor } from './view.js';
-import { quantCam, quantTap, LIMITS } from './cam.js';
+import { quantCam, quantTap, clampView } from './cam.js';
 import { EV, cocoExport, toB64 } from './tele.js';
 import { SKINS, skinById, CLS_COLOR, icon } from './skins.js';
 import { WEIGHTS, base, aggregate, screening, FLAG_AT } from './risk.js';
 import { Flow, stepEdge } from './evac.js';
+import { edgeBetween } from './district.js';
 import { DEADLINE, POINTS, REQUIRES, solve } from './triage.js';
 import { NAME, TITLE, VERSION } from './config.js';
 import { nextRoundConfig, updateSkill, planRound, frameCam, roundBytes, roundSeed, tutorialSeed,
-  loadSkill, saveSkill, newSkill, listOf, INTRO_ORDER } from './adapt.js';
+  loadSkill, saveSkill, newSkill, listOf, INTRO_ORDER, showCam } from './adapt.js';
 import { revealModel, revealBuilding, HELD_CARD } from './reveal.js';
-import { Deck, riskBar, weightsDiagram, featChip, supplyIcon, deckStyles } from './deck.js';
+import { Deck, riskBar, weightsDiagram, featChip, supplyIcon, deckStyles, deckVs, deckHand, deckRing } from './deck.js';
+import { routeDebrief, triageDebrief, CUE } from './debrief.js';
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 const store = {
@@ -55,6 +57,8 @@ const inset = { top: 0, bottom: 0 };
 let rv = null;
 /** rendered-state manifest: every outcome marker drawn in the last frame (test hook, ux-principles.md) */
 let markers = [];
+/** v0.4.0 debriefs (P032): rd = route debrief { m, card, drawing, draft }; td = dispatch debrief { m, k, view } */
+let rd = null, td = null, hintMoves = null;
 
 const ann = (msg) => { const el = $('live'); el.textContent = ''; setTimeout(() => { el.textContent = msg; }, 30); };
 let toastT = 0;
@@ -83,6 +87,8 @@ function newGame(seed) {
   if (!skill.intro) seed = tutorialSeed(seed);
   game = new Game(seed, { hazard, skin: SKINS.indexOf(skin) });
   clockMs = 0; sel = -1; draft = []; draftHood = 0; selTok = -1; flow = null; pulses = []; rs = null; flash = null;
+  if (rd) { rd = null; rdeck.close(); }
+  td = null; hintMoves = null; timeupHide();
   const A = view.area(insetFor('spot'));
   cam = fitCam(game.d, A.aspect, 0.92, 0.55, 0.0);
   cam.dist *= 0.5;
@@ -102,7 +108,7 @@ function startRound() {
   if (!R) { surveyed(); return; }
   const cats = listOf(cfg.cats), news = listOf(cfg.news);
   tool = news.length ? news[0] : cats[0];
-  rs = { at: clockMs, last: clockMs, wrong: 0, auto: 0 };
+  rs = { at: clockMs, last: clockMs, wrong: 0, auto: 0, end: clockMs + cfg.timer * 1000, mode: 0, hold: false, showing: -1 };
   pulses = [];
   buildTools(); renderStage();
   // soft storeys are a ground-floor cue: look from lower so the open floor reads
@@ -141,8 +147,57 @@ function autoHint(why) {
 }
 function endRound(why) {
   if (!game.inRound) return;
+  timeupHide();
   game.apply([EV.END_ROUND, tds(), why]);
   roundOver();
+}
+
+// ---------------------------------------------------------------- SPOT to 100% (P032)
+// When the timer ends, or the player stops, with targets left: +30 s, keep
+// looking (untimed practice), show me (one by one, the player taps to confirm),
+// or end the round. Finds after the timer are weaker skill evidence (adapt.js EVIDENCE).
+function timeUp(why) {
+  if (!game.inRound || !rs || rs.hold) return;
+  const st = game.roundStats();
+  if (st.found >= st.total) return;
+  rs.hold = true; rs.why = why; flash = null; $('coach').hidden = true;
+  const el = $('timeup');
+  el.innerHTML = `<div class="tuh">${deckRing(st.found, st.total, 58)}<div><b>${why === 1 ? "Time's up" : 'Stop here?'}</b><small>${st.total - st.found} still hidden</small></div></div>
+    <div class="tug"><button class="btn" id="tu30" type="button">+30 s</button><button class="btn alt" id="tukeep" type="button">Keep looking</button>
+    <button class="btn alt" id="tushow" type="button">Show me</button><button class="btn alt" id="tuend" type="button">End round</button></div>`;
+  el.hidden = false;
+  $('tu30').onclick = () => extend(1);
+  $('tukeep').onclick = () => extend(2);
+  $('tushow').onclick = () => extend(3);
+  $('tuend').onclick = () => endRound(rs.why || why);
+  $('camctl').style.bottom = (el.offsetHeight + 10) + 'px';
+  ann(`${why === 1 ? "Time's up" : 'Round paused'}: ${st.found} of ${st.total} found.`);
+  spotHud(); dirty();
+}
+function timeupHide() { const el = document.getElementById('timeup'); if (el && !el.hidden) { el.hidden = true; el.innerHTML = ''; layout(); } }
+function extend(mode) {
+  if (!game.apply([EV.EXTEND, tds(), mode])) return;
+  timeupHide();
+  rs.hold = false; rs.last = clockMs; rs.wrong = 0;
+  if (mode === 1) { rs.end = clockMs + 30000; rs.mode = Math.max(rs.mode, 1); toast('+30 s', 'good'); }
+  else rs.mode = mode;
+  if (mode === 2) toast('Practice: no clock', 'good');
+  if (mode === 3) showNext();
+  spotHud(); dirty();
+}
+/** Show me: fly to the next unfound target, point at it, wait for the tap. */
+function showNext() {
+  if (!game.inRound || !rs) return;
+  const R = game.round, fid = R.targets.find((x) => !game.found.has(x));
+  if (fid == null) return;
+  game.apply([EV.HINT, tds(), fid, 3]);
+  rs.showing = fid;
+  const k = game.d.features[fid].cls;
+  if (tool !== k) { tool = k; buildTools(); }
+  goal = showCam(game.d, fid, view.area(inset).aspect);
+  if (reduced.matches) { cam = goal; goal = null; }
+  ann(`Here: a ${W().feature[k].toLowerCase()}. Tap it.`);
+  dirty();
 }
 const pips = (L) => `<span class="pips" role="img" aria-label="Level ${L} of 5">${[1, 2, 3, 4, 5].map((k) => `<i class="${k <= L ? 'on' : ''}"></i>`).join('')}</span>`;
 function roundOver() {
@@ -157,15 +212,17 @@ function roundOver() {
   const nextCfg = nextRoundConfig(skill, roundSeed(game.seed, game.rounds.length));
   const canNext = !!planRound(game.d, nextCfg, game.found, roundSeed(game.seed, game.rounds.length));
   const newNext = canNext ? listOf(nextCfg.news) : [];
-  const stars = done && !rep.autoHints && !rep.wrong.length ? 3 : done ? 2 : found ? 1 : 0;
+  const ext = rep.ext || [], helped = ext.some((m) => m >= 2);
+  const stars = done && !ext.length && !rep.autoHints && !rep.wrong.length ? 3 : done && !helped ? 2 : found ? 1 : 0;
   const lvl = L > before.level ? `<div class="lvlup">Level up! ${pips(L)} <b>Level ${L}</b></div>`
     : `<div class="lvl">${pips(L)} Level ${L} of 5</div>`;
   const next = newNext.length ? `<p>Next round adds <b>${newNext.map((k) => W().feature[k].toLowerCase()).join(' and ')}</b>.</p>`
     : !canNext ? `<p>You have checked everything this district has at your level. Time to score the block.</p>`
     : found < n ? `<p>Missed ones show as dashed rings. Next round gives you more help.</p>` : '';
   const toBlock = canNext && (game.rounds.length >= 3 || skill.intro === 31) ? '<button class="btn alt wide" id="toblock" type="button">Continue to the block</button>' : '';
-  showResult(`${done ? '<div class="burst" aria-hidden="true">✓</div>' : ''}<div class="kicker">Round ${rep.i + 1} ${done ? 'complete' : rep.why === 'timeout' ? '· time is up' : 'over'}</div>
-    <h2>${done ? (rep.i === 0 ? 'You spotted them all!' : `All ${n} found`) : `${found} of ${n} found`}</h2>
+  const how = ext.includes(3) ? 'with help' : ext.includes(2) ? 'in practice' : ext.includes(1) ? 'with extra time' : '';
+  showResult(`<div class="rres">${deckRing(found, n, 72)}${done ? '<div class="burst" aria-hidden="true">✓</div>' : ''}</div><div class="kicker">Round ${rep.i + 1} ${done ? 'complete' : rep.why === 'timeout' ? '· time is up' : 'over'}</div>
+    <h2>${done ? (rep.i === 0 && !how ? 'You spotted them all!' : `100%: all ${n} found${how ? ' ' + how : ''}`) : `${found} of ${n} found`}</h2>
     <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
     <p class="secs">Time ${secs} s${rep.autoHints ? ` · ${rep.autoHints} hint${rep.autoHints > 1 ? 's' : ''}` : ''}${rep.wrong.length ? ` · ${rep.wrong.length} miss-tap${rep.wrong.length > 1 ? 's' : ''}` : ''}</p>
     ${lvl}${next}${toBlock}`, canNext ? 'Next round' : 'Continue to the block', () => { if (canNext) startRound(); else endSpot(); });
@@ -180,6 +237,7 @@ function surveyed() {
 function insetFor(stage) {
   const top = 64;
   if (stage === 'spot') return { top, bottom: ($('tools').offsetHeight || 120) };
+  if (rd) return { top, bottom: rdeck.height || 250 };
   if (stage === 'triage') return { top, bottom: Math.round(view.H * 0.6) };
   if (stage === 'route' && rv) return { top, bottom: deck.height || 250 };
   return { top, bottom: Math.min(Math.round(view.H * 0.46), $('panel').offsetHeight || 260) };
@@ -191,6 +249,8 @@ function layout() {
   inset.top = ins.top; inset.bottom = ins.bottom;
   $('camctl').style.top = '';
   $('camctl').style.bottom = (ins.bottom + 10) + 'px';
+  if (rd) { if (rd.card) rdFocus(rd.card); return; }
+  if (td && st === 'done') requestAnimationFrame(() => dArrows(false));
   if ((st === 'route' && !rv) || st === 'triage' || st === 'done') frameTop(true);
 }
 function frameTop(instant) {
@@ -209,6 +269,13 @@ function renderStage() {
   $('camctl').hidden = !(st === 'spot' || st === 'score');
   $('panel').hidden = st === 'spot' || (st === 'route' && !!rv);
   $('clock').textContent = '';
+  if (rd) {
+    $('stagenum').textContent = '3'; $('stagename').textContent = W().stage[2];
+    $('panel').hidden = true; $('camctl').hidden = false;
+    $('status').innerHTML = `You ${rd.m.you} → <b style="color:var(--good)">Ideal ${rd.m.ideal}</b>`;
+    layout(); dirty();
+    return;
+  }
   if (st === 'route' && rv) {
     const hz = W().hazard[hazard];
     $('stagename').textContent = hz[0].toUpperCase() + hz.slice(1);
@@ -256,13 +323,14 @@ function spotHud() {
   const rsx = game.roundStats();
   $('status').textContent = `Round ${R.i + 1} · ${rsx.found} of ${rsx.total} found`;
   $('finish').textContent = game.inRound ? 'End round' : 'Finish';
-  if (!game.inRound || !rs) { $('clock').textContent = ''; return; }
-  const left = Math.max(0, R.cfg.timer - Math.floor((clockMs - rs.at) / 1000));
+  if (!game.inRound || !rs) { $('clock').textContent = ''; $('clock').className = ''; return; }
+  if (rs.mode >= 2) { $('clock').textContent = rs.mode === 2 ? 'Practice' : 'Show me'; $('clock').className = 'prac'; return; }
+  const left = rs.hold ? 0 : Math.max(0, Math.ceil((rs.end - clockMs) / 1000));
   $('clock').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   $('clock').className = left <= 10 ? 'low' : '';
 }
 function spotTap(px, py) {
-  if (!game.inRound) return;
+  if (!game.inRound || (rs && rs.hold)) return;
   const A = view.area(inset);
   const [u, v] = view.norm(px, py, inset);
   if (u < 0 || u > 1 || v < 0 || v > 1) return;
@@ -276,10 +344,11 @@ function spotTap(px, py) {
     toast(more > 0 ? `${nm}: found! ${more} to go` : `${nm}: found!`, 'good');
     rs.last = clockMs; rs.wrong = 0;
     if (flash && flash.fid === r.fid) flash = null;
+    if (rs.mode === 3 && !r.done) setTimeout(showNext, reduced.matches ? 0 : 500);
   } else if (r.result === 'repeat') toast(`Already labelled`);
   else {
     toast(r.result === 'wrong' ? `Something is there, but not a ${nm.toLowerCase()}` : r.bid >= 0 ? `No ${nm.toLowerCase()} on that ${W().building}` : 'Nothing there', 'bad');
-    if (++rs.wrong >= game.round.cfg.wrong) autoHint(2);
+    if (++rs.wrong >= game.round.cfg.wrong && rs.mode < 3) autoHint(2);
   }
   spotHud();
   if (r.done) setTimeout(roundOver, reduced.matches ? 0 : 450);   // let the hit ring land first
@@ -288,6 +357,7 @@ function spotTap(px, py) {
 function endSpot() {
   if (game.stage !== 'spot') return;
   const open = game.inRound;
+  timeupHide();
   game.apply([EV.END_SPOT, tds()]);
   if (open) { skill = updateSkill(skill, game.roundReport()); store.set('brace.skill', saveSkill(skill)); }
   rs = null; flash = null; $('coach').hidden = true;
@@ -572,15 +642,214 @@ function flowTick(dt) {
   }
   if (flow.done && !flow.shown) {
     flow.shown = true;
-    const e = game.evac;
-    const stars = e.pct >= 85 ? 3 : e.pct >= 55 ? 2 : 1;
-    const per = game.d.hoods.map((h) => `<tr><td>${W().hoods[h.id]}${game.routes[h.id] ? '' : ' (no route)'}</td><td>${e.perHood[h.id]} / ${h.pop}</td></tr>`).join('');
-    showResult(`<div class="kicker">${W().stage[2]} complete</div><h2>${e.evac} of ${e.total} reached safety in 10 minutes</h2>
-      <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
-      <table class="w">${per}</table>${e.turned ? `<p>${e.turned} were turned away from a full open space.</p>` : ''}
-      <p>Shorter routes on wide streets, spread across both open spaces, get more people out.</p>`,
-      'Next: move the patients', () => { flow = null; renderStage(); });
+    flow = null;
+    startRouteDebrief();
   }
+}
+
+// ---------------------------------------------------------------- ROUTE DEBRIEF (P032: show the ideal, point at the turn)
+// The player's routes stay on the map; the ideal route glows on top as an
+// animated ghost; a hand points at the first corner where they part. One card
+// per neighbourhood (swipe), each with You vs Ideal bars and Try again.
+const rdeck = new Deck($('app'), {
+  id: 'rdeck', cls: 'rdeck', label: 'Your routes and the ideal ones', compare: false,
+  words: () => W(), announce: (m) => ann(m),
+  render: (c, i, n) => rdCard(c, i, n),
+  say: (c) => (c.kind === 'rtotal' ? `You got ${rd.m.you} out. Ideal: ${rd.m.ideal}.` : rdSay(rd.m.hoods[c.hood])),
+  goText: (all) => (all ? 'Move the patients →' : 'Skip'),
+  bind: (el) => {
+    el.querySelectorAll('[data-try]').forEach((b) => b.addEventListener('click', () => rdTry(+b.getAttribute('data-try'))));
+    el.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', () => { rd.drawing = -1; rdRender(); }));
+  },
+  onFocus: (c, i, first) => {
+    if (!rd) return;
+    rd.card = c;
+    if (first) game.apply([EV.DEBRIEF, tds(), c.kind === 'rtotal' ? 0 : 1, c.kind === 'rtotal' ? 0 : c.hood]);
+    if (rd.drawing >= 0 && (c.kind !== 'rhood' || c.hood !== rd.drawing)) { rd.drawing = -1; }
+    rdFocus(c); dirty();
+  },
+  onDone: () => endRouteDebrief()
+});
+const rdCue = (x) => (x.tries && x.tryCue ? (x.tryIdeal ? (x.tryCue.cue === 'ideal' ? 'ideal' : 'good') : x.tryCue.cue) : x.cue);
+const rdOk = (cue) => cue === 'ideal' || cue === 'good';
+const RD_SAY = { ideal: 'Your route is the ideal one.', good: 'Different, but just as fast.', start: 'No route drawn: nobody left.',
+  turn: 'Turn here: the glowing path is faster.', narrow: 'Narrow street is slow. Take the wide one.', full: 'That space filled up. Use the other.' };
+function rdSay(x) { return RD_SAY[rdCue(x)]; }
+function startRouteDebrief() {
+  clearTimeout(toastT); $('toast').className = 'off';
+  rd = { m: routeDebrief(game), card: null, drawing: -1, draft: [] };
+  rdRender(0);
+  renderStage();
+  ann(`${rd.m.you} of ${rd.m.total} safe. The ideal plan gets ${rd.m.ideal} out.`);
+}
+function rdModel() { return { cards: [{ kind: 'rtotal' }, ...rd.m.hoods.map((h) => ({ kind: 'rhood', hood: h.hood }))] }; }
+function rdRender(at) { rdeck.show(rdModel(), at ?? rdeck.i, at == null); layout(); }
+function rdCard(c, i, n) {
+  const k = `<span class="rk">${i + 1}/${n}</span>`, m = rd.m;
+  if (c.kind === 'rtotal') {
+    const mini = m.hoods.map((x) => { const cue = rdCue(x); return `<span style="--c:${HOOD_COL[x.hood]}"><i class="hd">${x.hood + 1}</i>${rdOk(cue) ? '<b style="color:var(--good)">✓</b>' : CUE[cue]}</span>`; }).join('');
+    return `<div class="rh"><span class="ro ov" aria-hidden="true">◎</span><b>Safe in 10 min</b>${m.matched ? '<span class="cue ok">✓ Ideal</span>' : ''}${k}</div>
+      ${deckVs(m.you, m.ideal, m.total, { unit: 'people safe' })}<div class="rmini">${mini}</div>
+      <div class="say">${m.matched ? 'Every route is as good as ideal!' : 'Swipe: see each faster way.'}</div>`;
+  }
+  const x = m.hoods[c.hood], cue = rdCue(x), col = HOOD_COL[x.hood];
+  const drawing = rd.drawing === x.hood;
+  const you = x.tries && x.tryEvac >= 0 ? x.tryEvac : x.you;
+  return `<div class="rh"><span class="ro" style="background:${col}" aria-hidden="true">${x.hood + 1}</span><b>${W().hoods[x.hood]}</b><span class="cue ${rdOk(cue) ? 'ok' : ''}">${rdOk(cue) ? '✓ ' : ''}${CUE[cue]}</span>${k}</div>
+    ${deckVs(you, x.ideal, m.total, { you: x.tries ? `Try ${x.tries + 1}` : 'You', col, unit: 'people safe' })}
+    <div class="rrow"><div class="say">${drawing ? 'Tap corners along the glow.' : rdSay(x)}</div>${drawing
+      ? `<button class="btn alt" type="button" data-cancel="1">Cancel</button>`
+      : cue === 'ideal' ? '' : `<button class="btn alt" type="button" data-try="${x.hood}">Try again</button>`}</div>`;
+}
+function rdTry(h) {
+  if (!rd) return;
+  rd.drawing = h; rd.draft = [game.d.hoods[h].node];
+  rdRender();
+  ann(`Redraw ${W().hoods[h]}: tap corners along the glowing path.`);
+  dirty();
+}
+/** Camera on a card: the whole district for the overview, else both routes of one neighbourhood. */
+function rdFocus(c) {
+  const A = view.area(inset);
+  if (c.kind !== 'rhood') { frameTop(reduced.matches); return; }
+  const x = rd.m.hoods[c.hood], d = game.d;
+  const ids = [...(x.mine ? x.mine.nodes : []), ...(x.best ? x.best.nodes : [])];
+  const ns = ids.map((n) => d.nodes[n]);
+  const x0 = Math.min(...ns.map((n) => n.x)), x1 = Math.max(...ns.map((n) => n.x)), y0 = Math.min(...ns.map((n) => n.y)), y1 = Math.max(...ns.map((n) => n.y));
+  const R = Math.max(70, Math.hypot(x1 - x0, y1 - y0) / 2 + 30);
+  goal = clampCam(frameCam({ tx: (x0 + x1) / 2, ty: (y0 + y1) / 2, yaw: 0, R }, A.aspect, 1.22, 0.04));
+  if (reduced.matches) { cam = goal; goal = null; }
+}
+function rdTap(px, py) {
+  const d = game.d, n = nodeAt(px, py), h = rd.drawing;
+  if (n < 0 || h < 0) return;
+  const i = rd.draft.indexOf(n);
+  if (i >= 0) { rd.draft = rd.draft.slice(0, i + 1); dirty(); return; }
+  const end = rd.draft[rd.draft.length - 1];
+  if (edgeBetween(d, end, n) < 0) { toast('Pick a corner next to the end of your route'); return; }
+  if (stepEdge(d, game.outcome.blocked, end, n) < 0) { toast('That street is blocked', 'bad'); return; }
+  rd.draft.push(n);
+  const sp = d.spaces.findIndex((s2) => s2.entry.includes(n));
+  if (sp >= 0) {
+    const r = game.apply([EV.ROUTE_TRY, tds(), h, sp, rd.draft.length, ...rd.draft]);
+    rd.drawing = -1; rd.draft = [];
+    if (r) {
+      rd.m = routeDebrief(game);
+      const x = rd.m.hoods[h];
+      toast(x.tryIdeal ? '✓ Ideal route!' : `${r.hoodEvac} safe · ideal ${x.ideal}`, x.tryIdeal ? 'good' : '');
+      rdRender();
+    }
+  }
+  dirty();
+}
+function endRouteDebrief() {
+  if (!rd) return;
+  rd = null; rdeck.close();
+  const el = document.getElementById('rpoint'); if (el) el.remove();
+  renderStage();
+  ann('Move the patients.');
+}
+/** The ideal route as a glowing, flowing ghost on top of the player's line. */
+function ghostLine(ctx, v, nodes, now) {
+  if (!nodes || nodes.length < 2) return;
+  const pts = nodes.map((id) => { const n = game.d.nodes[id]; return v.P(n.x, n.y, 0.8); });
+  if (pts.some((p) => p[2] <= 0)) return;
+  const path = () => { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); };
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  path(); ctx.strokeStyle = 'rgba(255,255,255,.92)'; ctx.lineWidth = 13; ctx.shadowColor = skin.ui['--good']; ctx.shadowBlur = 16; ctx.stroke();
+  ctx.shadowBlur = 0;
+  path(); ctx.strokeStyle = skin.ui['--good']; ctx.lineWidth = 6; ctx.setLineDash([11, 8]);
+  ctx.lineDashOffset = reduced.matches ? 0 : -((now / 35) % 19); ctx.stroke(); ctx.setLineDash([]);
+  // arrowhead into the open space
+  const [ax, ay] = pts[pts.length - 2], [bx, by] = pts[pts.length - 1], a = Math.atan2(by - ay, bx - ax);
+  ctx.fillStyle = skin.ui['--good']; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(bx + 4 * Math.cos(a), by + 4 * Math.sin(a));
+  ctx.lineTo(bx - 14 * Math.cos(a - 0.5), by - 14 * Math.sin(a - 0.5)); ctx.lineTo(bx - 14 * Math.cos(a + 0.5), by - 14 * Math.sin(a + 0.5)); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+function rdOverlay(v, ctx, now) {
+  const d = game.d, c = rd.card || { kind: 'rtotal' }, focus = c.kind === 'rhood' ? c.hood : -1;
+  const on = (x, y, z) => z > 0 && x >= 0 && x <= v.W && y >= v.A.y && y <= v.A.y + v.A.h;
+  for (const s2 of d.spaces) {
+    const [x, y] = v.P((s2.x0 + s2.x1) / 2, (s2.y0 + s2.y1) / 2, 0);
+    label(ctx, W().space[s2.kind], x, y - 8, skin.ui['--good'], 12.5);
+    label(ctx, `${game.evac.fill[s2.id]} / ${s2.cap}`, x, y + 8, skin.ui['--good'], 11.5, 650);
+  }
+  for (const x of rd.m.hoods) {
+    const dim = focus >= 0 && focus !== x.hood;
+    const lastTry = game.tries.filter((t) => t.hood === x.hood).pop();
+    if (x.mine) polyline(ctx, v, x.mine.nodes, HOOD_COL[x.hood], 6, dim ? 0.22 : lastTry ? 0.35 : 0.9, lastTry ? [4, 6] : null);
+    if (lastTry) polyline(ctx, v, lastTry.rt.nodes, HOOD_COL[x.hood], 6, dim ? 0.22 : 0.9);
+  }
+  // the ideal ghosts: every neighbourhood on the overview, the focused one on its card
+  for (const x of rd.m.hoods) {
+    if (focus >= 0 && focus !== x.hood) continue;
+    if (focus < 0 && rdOk(rdCue(x))) continue;
+    ghostLine(ctx, v, x.best && x.best.nodes, now);
+    const end = x.best && d.nodes[x.best.nodes[x.best.nodes.length - 1]];
+    if (end) { const [ex, ey, ez] = v.P(end.x, end.y, 0.8); if (on(ex, ey, ez)) markers.push({ kind: 'ghost', hood: x.hood, x: ex, y: ey }); }
+  }
+  if (rd.drawing >= 0 && rd.draft.length) {
+    polyline(ctx, v, rd.draft, HOOD_COL[rd.drawing], 6, 0.9, [8, 6]);
+    const end = rd.draft[rd.draft.length - 1];
+    for (const n of d.nodes) {
+      const next = stepEdge(d, game.outcome.blocked, end, n.id) >= 0 && !rd.draft.includes(n.id);
+      if (!next) continue;
+      const [x, y] = v.P(n.x, n.y, 0);
+      ctx.fillStyle = skin.ui['--accent']; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(x, y, 10, 0, 7); ctx.fill(); ctx.stroke();
+    }
+  }
+  for (const h of d.hoods) {
+    const n = d.nodes[h.node], [x, y] = v.P(n.x, n.y, 0), x2 = rd.m.hoods[h.id];
+    ctx.globalAlpha = focus >= 0 && focus !== h.id ? 0.45 : 1;
+    ctx.fillStyle = HOOD_COL[h.id]; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(x, y, 14, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `800 13px ${skin.font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(rdOk(rdCue(x2)) ? '✓' : String(h.id + 1), x, y + 0.5);
+    ctx.globalAlpha = 1;
+  }
+}
+/** The pointing hand (DOM, so testable): the divergence corner of the focused card, or ✓ at the end of an ideal route. */
+function placePoint() {
+  let el = document.getElementById('rpoint');
+  const c = rd && rd.card;
+  if (!rd || !c || c.kind !== 'rhood' || game.stage === 'spot') { if (el) el.remove(); return; }
+  const x = rd.m.hoods[c.hood], tc = x.tries && x.tryCue ? x.tryCue : null;
+  const cue = rdCue(x), ok = rdOk(cue);
+  const at = rd.drawing >= 0 ? (x.at >= 0 ? x.at : x.best.nodes[0]) : ok ? x.best.nodes[x.best.nodes.length - 1] : tc ? tc.at : x.at;
+  if (at < 0) { if (el) el.remove(); return; }
+  const key = `${c.hood}:${cue}:${at}`;
+  if (!el || el.dataset.k !== key) {
+    if (el) el.remove();
+    const wrap = document.createElement('div');
+    wrap.innerHTML = deckHand(ok ? '✓ ' + CUE[cue] : CUE[cue], { ok, id: 'rpoint' });
+    el = /** @type {HTMLElement} */ (wrap.firstElementChild);
+    el.dataset.k = key;
+    $('app').appendChild(el);
+  }
+  const n = game.d.nodes[at], [px, py, pz] = view.P(n.x, n.y, 0.5);
+  const vis = pz > 0 && py > view.A.y && py < view.A.y + view.A.h;
+  el.style.transform = `translate(${px}px,${py}px)`; el.style.display = vis ? '' : 'none';
+  if (vis) markers.push({ kind: 'pointer', hood: c.hood, node: at, cue, x: px, y: py });
+}
+/** Show me: the hand on the feature to tap, with its icon. */
+function placeShow() {
+  let el = document.getElementById('spoint');
+  const fid = rs && rs.mode === 3 && game.stage === 'spot' && game.inRound ? rs.showing : -1;
+  if (fid < 0 || game.found.has(fid) || goal) { if (el) el.hidden = true; return; }
+  const f = game.d.features[fid];
+  if (!el || el.dataset.k !== String(fid)) {
+    if (el) el.remove();
+    const wrap = document.createElement('div');
+    wrap.innerHTML = deckHand('Tap it', { id: 'spoint', col: CLS_COLOR[f.cls], icon: icon(f.cls, 20) });
+    el = /** @type {HTMLElement} */ (wrap.firstElementChild); el.dataset.k = String(fid);
+    $('app').appendChild(el);
+  }
+  const [x, y, z] = view.P(f.x, f.y, f.z);
+  el.hidden = !(z > 0);
+  el.style.transform = `translate(${x}px,${y}px)`;
+  if (z > 0) markers.push({ kind: 'show', fid, x, y });
 }
 
 // ---------------------------------------------------------------- TRIAGE
@@ -594,7 +863,7 @@ const glyph = (t) => (t.kind === 'truck' ? supplyIcon(t.type, 15) : String(POINT
 /** A supply as an icon with its state: ✓ there, ✕ missing. */
 const needIc = (type, ok, words) => `<span class="need ${ok ? 'met' : ''}" role="img" aria-label="${words} ${ok ? 'supplied' : 'missing'}">${supplyIcon(type, 14)}${ok ? '✓' : '✕'}</span>`;
 /** Waiting groups of one type collapse into one chip with a count. */
-function yardHtml() {
+function yardHtml(hTok = new Set()) {
   const sc = game.sc, seen = new Map();
   sc.tokens.forEach((t, i) => {
     if (game.assign[i] >= 0) return;
@@ -607,29 +876,32 @@ function yardHtml() {
     const id = sel ? selTok : i;
     const req = t.kind === 'patient' && REQUIRES[t.type];
     const sub = t.kind === 'truck' ? 'supply' : `≤${DEADLINE[t.type]} min`;
-    return `<button type="button" class="tok ${sel ? 'sel' : ''}" data-tok="${id}" style="--c:${TYPE_COL[t.type]}" aria-pressed="${sel}" aria-label="${tokLabel(t)}, ${n} waiting, ${t.kind === 'truck' ? 'supply' : `${req ? 'needs ' + req + ', ' : ''}within ${DEADLINE[t.type]} min`}"><span class="dot">${glyph(t)}</span><span class="tl"><b>${tokLabel(t)}${req ? ` <span class="nreq">${supplyIcon(req, 12)}</span>` : ''}</b><small>${sub}${n > 1 ? ' · ×' + n : ''}</small></span></button>`;
+    const hinted = sc.tokens.some((t2, j) => hTok.has(j) && t2.kind + t2.type === t.kind + t.type);
+    return `<button type="button" class="tok ${sel ? 'sel' : ''} ${hinted ? 'hint' : ''}" data-tok="${id}" style="--c:${TYPE_COL[t.type]}" aria-pressed="${sel}" aria-label="${tokLabel(t)}, ${n} waiting, ${t.kind === 'truck' ? 'supply' : `${req ? 'needs ' + req + ', ' : ''}within ${DEADLINE[t.type]} min`}"><span class="dot">${glyph(t)}</span><span class="tl"><b>${tokLabel(t)}${req ? ` <span class="nreq">${supplyIcon(req, 12)}</span>` : ''}</b><small>${sub}${n > 1 ? ' · ×' + n : ''}</small></span></button>`;
   }).join('');
 }
 function triagePanel() {
+  if (game.stage === 'done' && td) { dPanel(); return; }
   const sc = game.sc, P = $('panel'), done = game.stage === 'done';
+  const hm = hintMoves || [], hTok = new Set(hm.filter((x) => game.assign[x.tok] === x.from).map((x) => x.tok)), hDest = new Set(hm.map((x) => x.to));
   const sup = new Set();
   sc.tokens.forEach((t, i) => { const a = game.assign[i]; if (t.kind === 'truck' && a >= 0 && sc.dests[a].etaT != null) sup.add(a + ':' + t.type); });
   const can = selTok >= 0 ? sc.dests.map((_, k) => game.check(selTok, k).ok) : [];
   const dests = sc.dests.map((D, k) => {
     const used = sc.tokens.filter((t, i) => t.kind === 'patient' && game.assign[i] === k).length;
     const inn = sc.tokens.map((t, i) => (game.assign[i] === k
-      ? `<button type="button" class="pin ${selTok === i ? 'sel' : ''} ${late(i) ? 'late' : ''}" data-tok="${i}" style="--c:${TYPE_COL[t.type]}" aria-label="${tokLabel(t)}${late(i) ? ', arrives late' : ''}. Tap to move.">${glyph(t)}</button>` : '')).join('');
+      ? `<button type="button" class="pin ${selTok === i ? 'sel' : ''} ${late(i) ? 'late' : ''} ${hTok.has(i) ? 'hint' : ''}" data-tok="${i}" style="--c:${TYPE_COL[t.type]}" aria-label="${tokLabel(t)}${late(i) ? ', arrives late' : ''}. Tap to move.">${glyph(t)}</button>` : '')).join('');
     const eta = D.etaP == null ? '<b style="color:var(--bad)">Cut off by closed roads</b>'
       : `Patients ${D.etaP} min · trucks ${D.etaT == null ? 'cut off' : D.etaT + ' min'}`;
     const needs = D.needs.map((n) => needIc(n, sup.has(k + ':' + n), W().truck[n])).join(' ');
     const acc = D.kind === 'shelter' ? `${W().patient.general} only` : 'any group';
-    return `<div class="dest ${D.etaP == null ? 'cut' : ''} ${can[k] ? 'can' : ''}" data-dest="${k}" role="button" tabindex="0" aria-label="Send to ${W().dest[k]}">
+    return `<div class="dest ${D.etaP == null ? 'cut' : ''} ${can[k] ? 'can' : ''} ${hDest.has(k) && !can.length ? 'hintdest' : ''}" data-dest="${k}" role="button" tabindex="0" aria-label="Send to ${W().dest[k]}">
       <div class="h"><span>${W().dest[k]}</span><span class="beds">${used}/${D.beds} beds</span></div>
       <div class="m">${eta} · takes ${acc}</div><div class="needs">${needs}</div>${inn ? `<div class="in">${inn}</div>` : ''}</div>`;
   }).join('');
   const sent = game.assign.filter((a) => a >= 0).length;
   $('status').textContent = done ? 'Dispatched' : `${sent} of ${sc.tokens.length} sent`;
-  const yard = yardHtml();
+  const yard = yardHtml(hTok);
   const lost = `<span class="lostrow"><b>${W().origin}</b>${needIc('power', false, 'power')}${needIc('water', false, 'water')}</span>`;
   P.innerHTML = `<p class="lead">${selTok >= 0 ? `Now tap where <b>${tokLabel(sc.tokens[selTok])}</b> should go.` : `${lost}Move each group somewhere that can take it in time.`}</p>
     <div class="needkey" aria-hidden="true"><span>${W().patient.icu} needs ${supplyIcon('power', 14)}</span><span>${W().patient.dialysis} needs ${supplyIcon('water', 14)}</span></div>
@@ -704,15 +976,116 @@ function bindTok(el) {
 function dispatch() {
   const r = game.apply([EV.DISPATCH, tds()]);
   if (!r) return;
+  selTok = -1; hintMoves = null;
+  clearTimeout(toastT); $('toast').className = 'off';
+  td = { m: triageDebrief(game), k: 0, view: 'you' };
+  game.apply([EV.DEBRIEF, tds(), 2, Math.min(255, game.dispatches.length - 1)]);
+  if (td.m.moves.length) game.apply([EV.DEBRIEF, tds(), 3, 0]);
   triagePanel();
-  const best = game.best.score, pct = best ? Math.round((r.score / best) * 100) : 100;
-  const stars = pct >= 95 ? 3 : pct >= 75 ? 2 : 1;
-  const lost = r.rows.filter((x) => game.sc.tokens[x.tok].kind === 'patient' && x.pts === 0);
-  const why = { late: '⏱ too late', stayed: 'stayed behind', 'no-power': supplyIcon('power', 13) + ' no power', 'no-water': supplyIcon('water', 13) + ' no water', full: 'no bed', cut: '✕ cut off', accepts: 'wrong place' };
-  const lostHtml = lost.length ? `<div class="kv lostkv">${lost.map((x) => `<span class="tag hi">${tokLabel(game.sc.tokens[x.tok])} · ${why[x.why] || x.why}</span>`).join('')}</div>` : '<p>Every group arrived in time with what it needed.</p>';
-  showResult(`<div class="kicker">${W().stage[3]} complete</div><h2>${r.score} of a possible ${best} points</h2>
-    <div class="stars" aria-label="${stars} of 3 stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>${lostHtml}`, 'See your summary', finalCard);
+  $('panel').scrollTop = 0;
+  ann(td.m.moves.length ? `${r.score} of ${td.m.best} points. ${td.m.moves.length} to move.` : `${r.score} points: the best possible.`);
   saveLocal();
+}
+
+// ---------------------------------------------------------------- DISPATCH DEBRIEF (P032: arrows to where it should have gone)
+const WHY = {
+  late: () => '⏱ late', stayed: () => 'waited', 'no-power': () => `${supplyIcon('power', 13)}✕`, 'no-water': () => `${supplyIcon('water', 13)}✕`,
+  full: () => 'no bed', cut: () => '✕ road', accepts: () => '✕ type', bed: () => 'bed', better: () => 'needed', unneeded: () => 'not needed'
+};
+const shortDest = (k) => (k < 0 ? 'Wait' : W().dest[k].split(' ')[0]);
+function dPanel() {
+  const P = $('panel'), sc = game.sc, m = td.m, best = td.view === 'best';
+  const asg = best ? m.assign : game.assign, mv = new Map(m.moves.map((x, k) => [x.tok, k]));
+  const pinOf = (t, i) => {
+    const k = mv.get(i), cls = k == null ? '' : best ? 'moved' : 'wrong';
+    return `<button type="button" class="pin ${cls}" data-tok="${i}" ${k != null ? `data-move="${k}"` : ''} style="--c:${TYPE_COL[t.type]}" aria-label="${tokLabel(t)}">${glyph(t)}</button>`;
+  };
+  const slots = (k2) => best ? '' : m.moves.map((x, k) => (x.to === k2 ? `<span class="pin slot" data-slot="${k}" style="--c:${TYPE_COL[x.type]}" aria-hidden="true">${glyph(sc.tokens[x.tok])}</span>` : '')).join('');
+  const sup = new Set();
+  sc.tokens.forEach((t, i) => { const a = asg[i]; if (t.kind === 'truck' && a >= 0 && sc.dests[a].etaT != null) sup.add(a + ':' + t.type); });
+  const dests = sc.dests.map((D, k) => {
+    const inn = sc.tokens.map((t, i) => (asg[i] === k ? pinOf(t, i) : '')).join('') + slots(k);
+    const used = sc.tokens.filter((t, i) => t.kind === 'patient' && asg[i] === k).length;
+    return `<div class="dest ${D.etaP == null ? 'cut' : ''}" data-ddest="${k}"><div class="h"><span>${W().dest[k]}</span><span class="beds">${used}/${D.beds} beds</span></div>
+      <div class="needs">${D.needs.map((n) => needIc(n, sup.has(k + ':' + n), W().truck[n])).join(' ')}${D.etaP != null ? `<span class="tag">⏱ ${D.etaP} min</span>` : '<span class="need">✕ cut off</span>'}</div>${inn ? `<div class="in">${inn}</div>` : ''}</div>`;
+  }).join('');
+  const waiting = sc.tokens.map((t, i) => (asg[i] < 0 ? pinOf(t, i) : '')).join('') + slots(-1);
+  const mvx = m.moves[td.k], mt = mvx && sc.tokens[mvx.tok];
+  const step = mvx ? `<div class="dstep"><button class="ibtn" id="dprev" type="button" aria-label="Previous" ${td.k ? '' : 'disabled'}>‹</button>
+      <span class="dchip on" data-mk="${td.k}" style="--c:${TYPE_COL[mvx.type]}"><span class="dot">${glyph(mt)}</span><span class="dl">${shortDest(mvx.from)} → <b>${shortDest(mvx.to)}</b></span>${best ? '' : `<span class="why">${WHY[mvx.why] ? WHY[mvx.why]() : mvx.why}</span>`}</span>
+      <span class="dn">${td.k + 1}/${m.moves.length}</span><button class="ibtn" id="dnext" type="button" aria-label="Next" ${td.k < m.moves.length - 1 ? '' : 'disabled'}>›</button></div>` : '';
+  $('status').textContent = `You ${m.you} → Best ${m.best}`;
+  P.innerHTML = `${deckVs(m.you, m.best, Math.max(1, m.best), { best: 'Best', unit: 'points' })}
+    ${m.moves.length ? `<div class="drow"><div class="seg" role="group" aria-label="Show">${['you', 'best'].map((v2) => `<button type="button" data-dv="${v2}" aria-pressed="${td.view === v2}">${v2 === 'you' ? 'You' : '▶ Best'}</button>`).join('')}</div></div>${step}`
+    : `<div class="dok"><i aria-hidden="true">✓</i>Best possible dispatch!</div>`}
+    <div id="dyard" class="dest ${waiting ? '' : 'emp'}" data-ddest="-1"><div class="h"><span>Waiting</span></div>${waiting ? `<div class="in">${waiting}</div>` : ''}</div>
+    ${dests}
+    <div class="row"><button class="btn alt" id="dretry" type="button" ${m.moves.length ? '' : 'hidden'}>Try again</button><button class="btn" id="dsum" type="button">Summary →</button></div>`;
+  const focusMove = (k) => {
+    td.k = Math.max(0, Math.min(m.moves.length - 1, k));
+    game.apply([EV.DEBRIEF, tds(), 3, td.k]);
+    const top = P.scrollTop; dPanel(); P.scrollTop = top;
+    requestAnimationFrame(() => dArrows(true));
+  };
+  const pv = document.getElementById('dprev'), nx = document.getElementById('dnext');
+  if (pv) pv.onclick = () => focusMove(td.k - 1);
+  if (nx) nx.onclick = () => focusMove(td.k + 1);
+  P.querySelectorAll('[data-dv]').forEach((b) => b.addEventListener('click', () => dView(b.getAttribute('data-dv'))));
+  $('dretry').onclick = () => {
+    if (!game.apply([EV.REDO, tds()])) return;
+    hintMoves = td.m.moves; td = null; selTok = -1;
+    renderStage(); toast('Move the pulsing ones', 'good');
+  };
+  $('dsum').onclick = () => finalCard();
+  requestAnimationFrame(() => dArrows(false));
+}
+/** Switch between the player's dispatch and the best one; pins fly to their new places (the replay of the ideal). */
+function dView(v2) {
+  if (!td || td.view === v2) return;
+  const P = $('panel'), before = new Map([...P.querySelectorAll('.pin[data-tok]')].map((e) => [e.getAttribute('data-tok'), e.getBoundingClientRect()]));
+  td.view = v2;
+  if (v2 === 'best') game.apply([EV.DEBRIEF, tds(), 4, 0]);
+  dPanel();
+  if (reduced.matches) return;
+  for (const e of P.querySelectorAll('.pin[data-tok]')) {
+    const a = before.get(e.getAttribute('data-tok')), b = e.getBoundingClientRect();
+    if (!a || (Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1)) continue;
+    e.style.transition = 'none'; e.style.transform = `translate(${a.left - b.left}px,${a.top - b.top}px)`; e.style.zIndex = '3';
+    requestAnimationFrame(() => requestAnimationFrame(() => { e.style.transition = 'transform .7s cubic-bezier(.3,.9,.3,1)'; e.style.transform = ''; }));
+  }
+}
+/** One arrow per misplaced token, from where it went to where it should have gone; the hand at the focused one. */
+function dArrows(scroll) {
+  const P = $('panel');
+  if (!td || game.stage !== 'done') return;
+  P.querySelectorAll('.darrows, #dpoint').forEach((e) => e.remove());
+  if (td.view !== 'you' || !td.m.moves.length) return;
+  const pr = P.getBoundingClientRect(), W2 = P.scrollWidth, H2 = P.scrollHeight;
+  const at = (e) => { const r = e.getBoundingClientRect(); return [r.left - pr.left + r.width / 2 + P.scrollLeft, r.top - pr.top + r.height / 2 + P.scrollTop]; };
+  const svgNS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('class', 'darrows'); svg.setAttribute('width', String(W2)); svg.setAttribute('height', String(H2)); svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = `<defs><marker id="dah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="${skin.ui['--bad']}"/></marker></defs>`;
+  let focus = null;
+  td.m.moves.forEach((x, k) => {
+    const a = P.querySelector(`.pin[data-move="${k}"]`), b = P.querySelector(`.pin.slot[data-slot="${k}"]`);
+    if (!a || !b) return;
+    const [x0, y0] = at(a), [x1, y1] = at(b), bend = Math.min(W2 - Math.max(x0, x1) - 8, 70 + 10 * k);
+    const pth = document.createElementNS(svgNS, 'path');
+    pth.setAttribute('d', `M${x0 + 18} ${y0}C${Math.max(x0, x1) + bend} ${y0} ${Math.max(x0, x1) + bend} ${y1} ${x1 + 20} ${y1}`);
+    pth.setAttribute('class', 'darrow' + (k === td.k ? ' on' : '')); pth.setAttribute('marker-end', 'url(#dah)'); pth.setAttribute('data-move', String(k));
+    if (k === td.k) { focus = [x1, y1, b]; svg.dataset.on = String(k); }
+    svg.appendChild(pth);
+  });
+  const onP = svg.querySelector('.darrow.on'); if (onP) svg.appendChild(onP);   // the focused arrow on top
+  P.appendChild(svg);
+  if (focus) {
+    const x = td.m.moves[td.k], wrap = document.createElement('div');
+    wrap.innerHTML = deckHand(x.to < 0 ? 'Wait' : 'Here', { id: 'dpoint', ok: true });
+    const h = /** @type {HTMLElement} */ (wrap.firstElementChild);
+    h.style.transform = `translate(${focus[0]}px,${focus[1]}px)`;
+    P.appendChild(h);
+    if (scroll) focus[2].scrollIntoView({ block: 'center', behavior: reduced.matches ? 'auto' : 'smooth' });
+  }
 }
 function finalCard() {
   const s = game.spotStats(), e = game.evac, t = game.triage;
@@ -780,7 +1153,12 @@ $('resetskill').onclick = () => { skill = newSkill(); store.set('brace.skill', s
 $('skipblock').onclick = () => { $('settings').hidden = true; setPaused(false); if (game && game.stage === 'spot') endSpot(); };
 $('resume').onclick = () => setPaused(false);
 $('pbtn').onclick = () => setPaused(!paused);
-$('finish').onclick = () => { if (!game || game.stage !== 'spot') return; if (game.inRound) endRound(2); else endSpot(); };
+$('finish').onclick = () => {
+  if (!game || game.stage !== 'spot') return;
+  if (!game.inRound) { endSpot(); return; }
+  const st = game.roundStats();
+  if (st.found < st.total && rs && !rs.hold) timeUp(2); else endRound(2);
+};
 function setPaused(v, quiet) {
   if (!running) return;
   paused = v;
@@ -803,13 +1181,7 @@ function rndSeed() {
 }
 
 // ---------------------------------------------------------------- camera controls
-const clampCam = (c) => {
-  c.pitch = Math.max(LIMITS.P0 + 0.25, Math.min(LIMITS.P1 - 0.05, c.pitch));
-  c.dist = Math.max(LIMITS.D0 + 10, Math.min(LIMITS.D1 - 50, c.dist));
-  c.tx = Math.max(LIMITS.X0 + 5, Math.min(LIMITS.X0 + LIMITS.XS - 5, c.tx));
-  c.ty = Math.max(LIMITS.X0 + 5, Math.min(LIMITS.X0 + LIMITS.XS - 5, c.ty));
-  return c;
-};
+const clampCam = clampView;
 const nudge = (f) => { const g = { ...(goal || cam) }; f(g); goal = clampCam(g); if (reduced.matches) { cam = goal; goal = null; } dirty(); };
 $('rotl').onclick = () => nudge((g) => { g.yaw -= Math.PI / 4; });
 $('rotr').onclick = () => nudge((g) => { g.yaw += Math.PI / 4; });
@@ -837,7 +1209,7 @@ cv.addEventListener('pointermove', (e) => {
   if (!p || !gesture) return;
   p.x = e.clientX; p.y = e.clientY;
   const st = game.stage;
-  if (!(st === 'spot' || st === 'score' || (st === 'route' && rv))) { if (Math.hypot(p.x - p.x0, p.y - p.y0) > 10) gesture.moved = true; return; }
+  if (!(st === 'spot' || st === 'score' || (st === 'route' && rv) || rd)) { if (Math.hypot(p.x - p.x0, p.y - p.y0) > 10) gesture.moved = true; return; }
   if (gesture.kind === 'two' && ptrs.size >= 2) {
     const s = twoState();
     cam = clampCam({ ...gesture.cam, dist: gesture.cam.dist * (gesture.d / Math.max(20, s.d)), yaw: gesture.cam.yaw - (s.ang - gesture.ang) });
@@ -862,12 +1234,13 @@ const up = (e) => {
 };
 cv.addEventListener('pointerup', up);
 cv.addEventListener('pointercancel', (e) => { ptrs.delete(e.pointerId); gesture = null; });
-cv.addEventListener('wheel', (e) => { e.preventDefault(); if (game && (game.stage === 'spot' || game.stage === 'score' || rv)) nudge((g) => { g.dist *= e.deltaY > 0 ? 1.12 : 1 / 1.12; }); }, { passive: false });
+cv.addEventListener('wheel', (e) => { e.preventDefault(); if (game && (game.stage === 'spot' || game.stage === 'score' || rv || rd)) nudge((g) => { g.dist *= e.deltaY > 0 ? 1.12 : 1 / 1.12; }); }, { passive: false });
 
 function tapAt(x, y) {
   if (paused || !game) return;
   const r = cv.getBoundingClientRect();
   const px = x - r.left, py = y - r.top;
+  if (rd) { if (rd.drawing >= 0) rdTap(px, py); return; }
   if (game.stage === 'spot') spotTap(px, py);
   else if (game.stage === 'score' && game.changed) {
     const b = view.pick(px, py);
@@ -892,11 +1265,11 @@ function frame(now) {
       const before = Math.floor(clockMs / 1000), cfg = game.round.cfg;
       clockMs += dt * 1000;
       if (Math.floor(clockMs / 1000) !== before) spotHud();
-      if (clockMs - rs.at >= cfg.timer * 1000) endRound(1);
-      else if (!flash && rs.auto < cfg.hints && clockMs - rs.last >= cfg.idle * 1000) autoHint(1);
+      if (!rs.hold && rs.mode < 2 && clockMs >= rs.end) timeUp(1);
+      else if (!rs.hold && rs.mode < 3 && !flash && rs.auto < cfg.hints && clockMs - rs.last >= cfg.idle * 1000) autoHint(1);
       anim = true;
     } else clockMs += dt * 1000;
-    if (flow) { flowTick(dt); anim = anim || !flow.done; }
+    if (flow) { flowTick(dt); anim = anim || (!!flow && !flow.done); }
   }
   if (goal) {
     const k = 1 - Math.pow(0.001, dt);
@@ -912,6 +1285,7 @@ function frame(now) {
   placeFlash();
   if (flash) anim = true;
   if (pulses.length) anim = true;
+  if ((rd && !reduced.matches) || (rs && rs.mode === 3)) anim = true;
   if (game && skin.world.glow && game.stage === 'spot' && !reduced.matches) anim = true;
   if (game && (needDraw || anim)) draw(now);
   needDraw = false;
@@ -949,6 +1323,8 @@ function draw(now) {
   markers = [];
   view.draw(S);
   placeCalls();
+  placePoint();
+  placeShow();
 }
 /** Ground halo colour per building: moderate and high risk only. */
 function rings(sc) {
@@ -985,6 +1361,7 @@ function label(ctx, txt, x, y, col = skin.world.label, size = 12.5, weight = 700
 function overlay(v, ctx, S) {
   const d = game.d, st = game.stage, now = S.now;
   if (st === 'route' && rv) { revealOverlay(v, ctx); return; }
+  if (rd) { rdOverlay(v, ctx, now); return; }
   if (st === 'spot' || st === 'score') {
     for (const f of d.features) {
       if (f.change && !game.changed) continue;
@@ -1190,6 +1567,13 @@ window.__brace = {
   markers: () => markers.map((m) => ({ ...m })),
   reveal: () => (rv ? { failed: rv.m.failed.slice(), held: rv.m.held.slice(), blocked: rv.m.blocked.slice(), cards: rv.m.cards.length,
     i: deck.i, bid: rv.card.bid, mode: rv.mode, shown: rv.shown, deckTop: $('reveal')?.getBoundingClientRect().top ?? 0 } : null),
+  /** v0.4.0 debriefs and Spot options (P032) */
+  routeDebrief: () => (rd ? { you: rd.m.you, ideal: rd.m.ideal, card: rd.card, i: rdeck.i, cards: rdeck.cards.length, drawing: rd.drawing,
+    hoods: rd.m.hoods.map((x) => ({ hood: x.hood, cue: x.cue, at: x.at, you: x.you, ideal: x.ideal, tries: x.tries, tryIdeal: x.tryIdeal, mine: x.mine && x.mine.nodes, best: x.best && x.best.nodes })) } : null),
+  dispatchDebrief: () => (td ? { you: td.m.you, best: td.m.best, moves: td.m.moves.map((x) => ({ ...x })), view: td.view, k: td.k } : null),
+  spot: () => (rs ? { hold: rs.hold, mode: rs.mode, showing: rs.showing, end: rs.end } : null),
+  /** test/screenshot hook: run the round's clock out now (the timer path itself is unchanged) */
+  expire: () => { if (rs && !rs.hold && rs.mode < 2) rs.end = clockMs; dirty(); },
   name: NAME
 };
 

@@ -93,3 +93,12 @@ export function resolveTap(d, q6, su, sv, cls, found) {
   }
   return { fid: -1, bid: bb };
 }
+
+/** Keep a camera inside what the controls allow (and the log can encode). */
+export function clampView(c) {
+  c.pitch = Math.max(P0 + 0.25, Math.min(P1 - 0.05, c.pitch));
+  c.dist = Math.max(D0 + 10, Math.min(D1 - 50, c.dist));
+  c.tx = Math.max(X0 + 5, Math.min(X0 + XS - 5, c.tx));
+  c.ty = Math.max(X0 + 5, Math.min(X0 + XS - 5, c.ty));
+  return c;
+}

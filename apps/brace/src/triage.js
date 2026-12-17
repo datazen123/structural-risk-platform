@@ -105,29 +105,38 @@ export function evaluate(sc, assign) {
 
 /** Exact optimum. Supplies only matter through which needs are met, so
  *  enumerate truck plans, group by met-needs, and solve the patients once per
- *  group by depth-first search with a capacity-aware bound. */
-export function solve(sc) {
+ *  group by depth-first search with a capacity-aware bound.
+ *  `prefer` (optional, a dest per token): among the optimal plans, return the
+ *  one that keeps the most of these choices, so a debrief moves only what
+ *  must move (P032). The optimum score is the same with or without it. */
+export function solve(sc, prefer = null) {
   const trucks = sc.tokens.filter((t) => t.kind === 'truck').map((t) => t.id);
   const pats = sc.tokens.filter((t) => t.kind === 'patient').map((t) => t.id);
   const nd = sc.dests.length;
+  const keep = (tok, a) => (prefer && (prefer[tok] ?? -1) === a ? 1 : 0);
   const plans = new Map();
   const ta = sc.tokens.map(() => -1);
   const walk = (k) => {
     if (k === trucks.length) {
       const key = [...supplied(sc, ta)].sort().join('|');
-      if (!plans.has(key)) plans.set(key, ta.slice());
+      const m = trucks.reduce((s, t) => s + keep(t, ta[t]), 0);
+      if (!plans.has(key) || m > plans.get(key).m) plans.set(key, { plan: ta.slice(), m });
       return;
     }
     for (let a = -1; a < nd; a++) { ta[trucks[k]] = a; walk(k + 1); }
     ta[trucks[k]] = -1;
   };
   walk(0);
+  // values scaled by S so that a kept choice (+1 each, at most 13) only breaks ties
+  const S = 64;
   let best = -1, bestA = null;
-  for (const [key, plan] of plans) {
+  for (const [key, { plan, m }] of plans) {
     const sup = new Set(key ? key.split('|') : []);
     const vals = pats.map((p) => sc.dests.map((_, a) => value(sc, sup, sc.tokens[p], a)[0]));
-    const order = pats.map((_, i) => i).sort((x, y) => Math.max(...vals[y]) - Math.max(...vals[x]));
-    const rest = order.map((_, i) => order.slice(i).reduce((s, j) => s + Math.max(...vals[j]), 0));
+    const opt = (pi, a) => (a < 0 ? keep(pats[pi], -1) : vals[pi][a] * S + keep(pats[pi], a));
+    const top = (pi) => Math.max(opt(pi, -1), ...sc.dests.map((_, a) => opt(pi, a)));
+    const order = pats.map((_, i) => i).sort((x, y) => Math.max(...vals[y]) - Math.max(...vals[x]) || x - y);
+    const rest = order.map((_, i) => order.slice(i).reduce((s, j) => s + top(j), 0));
     const beds = sc.dests.map(() => 0);
     const cur = plan.slice();
     let bp = -1, bA = null;
@@ -136,14 +145,14 @@ export function solve(sc) {
       if (i === order.length) { bp = acc; bA = cur.slice(); return; }
       const pi = order[i], tok = pats[pi];
       for (let a = 0; a < nd; a++) {
-        if (beds[a] >= sc.dests[a].beds || vals[pi][a] === 0) continue;
-        beds[a]++; cur[tok] = a; dfs(i + 1, acc + vals[pi][a]); beds[a]--; cur[tok] = -1;
+        if (beds[a] >= sc.dests[a].beds || (vals[pi][a] === 0 && !keep(tok, a))) continue;
+        beds[a]++; cur[tok] = a; dfs(i + 1, acc + opt(pi, a)); beds[a]--; cur[tok] = -1;
       }
-      dfs(i + 1, acc);
+      dfs(i + 1, acc + opt(pi, -1));
     };
     dfs(0, 0);
-    const tot = bp + sup.size * SUPPLY_PTS;
+    const tot = bp + sup.size * SUPPLY_PTS * S + m;
     if (tot > best) { best = tot; bestA = bA; }
   }
-  return { score: best, assign: bestA };
+  return { score: evaluate(sc, bestA).score, assign: bestA };
 }

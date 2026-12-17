@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generate, CLS, FORMAT, distances } from '../src/district.js';
 import { scoreAll, truth, aggregate, hazardOutcome, connected, WEIGHTS, base, screening, FLAG_AT } from '../src/risk.js';
-import { simulate, routeValid, Flow } from '../src/evac.js';
+import { simulate, routeValid, Flow, idealRoutes, candidateRoutes, planBetter, entryMap } from '../src/evac.js';
 import { scenario, evaluate, solve, canPlace } from '../src/triage.js';
 import { Game, replay } from '../src/game.js';
 import { encode, decode, EV, VER, cocoExport, toB64, fromB64 } from '../src/tele.js';
@@ -13,9 +13,11 @@ import { SKINS } from '../src/skins.js';
 import { TITLE, CLASSES } from '../src/config.js';
 import { mulberry32 } from '../../game/src/rng.js';
 import { newSkill, nextRoundConfig, updateSkill, planRound, roundBytes, fromRoundBytes, tutorialSeed, roundSeed,
-  loadSkill, saveSkill, firstTimerSeconds, listOf, INTRO_ORDER, LEVELS } from '../src/adapt.js';
+  loadSkill, saveSkill, firstTimerSeconds, listOf, INTRO_ORDER, LEVELS, showCam, EVIDENCE } from '../src/adapt.js';
 import { session } from './players.mjs';
 import { revealModel, cardLine, HELD_CARD, OVERVIEW_CARD } from '../src/reveal.js';
+import { routeDebrief, triageDebrief, divergence, CUE } from '../src/debrief.js';
+import { quantTap } from '../src/cam.js';
 
 const SEEDS = Array.from({ length: 60 }, (_, i) => (i * 2654435761) >>> 0);
 
@@ -451,4 +453,244 @@ test('REVEAL events are recorded, change nothing, and are refused outside the re
   assert.deepEqual(r.summary(), g.summary());
   const v1 = g.bytes(); v1[2] = 1;
   assert.equal(decode(v1).head.ver, 1, 'older version bytes still decode');
+});
+
+// ---------------------------------------------------------------- v0.4.0: ideal debriefs, Spot to 100% (P032)
+/** A small hand-made district: an n x m grid of corners, random street widths,
+ *  some streets closed, two neighbourhoods, two open spaces. Only the fields the
+ *  flow sim and the route search read. */
+function tinyDistrict(seed) {
+  const r = mulberry32(seed), cols = 2 + (seed % 5 === 0 ? 1 : 0), rows = 2, P = 100;
+  const nodes = [], edges = [];
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) nodes.push({ id: nodes.length, x: i * P, y: j * P, elev: 0 });
+  const id = (i, j) => j * (cols + 1) + i;
+  const add = (a, b) => { const wide = r() < 0.5; edges.push({ id: edges.length, a, b, w: wide ? 16 : 9, cap: wide ? 3 : 1.2, len: P }); };
+  for (let j = 0; j <= rows; j++) for (let i = 0; i < cols; i++) add(id(i, j), id(i + 1, j));
+  for (let j = 0; j < rows; j++) for (let i = 0; i <= cols; i++) add(id(i, j), id(i, j + 1));
+  const spaces = [{ id: 0, kind: 'park', cap: 200 + Math.floor(r() * 500), entry: [id(cols, rows)] },
+    { id: 1, kind: 'school', cap: 200 + Math.floor(r() * 400), entry: [id(cols, 0)] }];
+  const hoods = [{ id: 0, name: 'a', node: id(0, 0), pop: 200 + Math.floor(r() * 500) }, { id: 1, name: 'b', node: id(0, rows), pop: 200 + Math.floor(r() * 500) }];
+  const blocked = new Set();
+  for (const e of edges) if (r() < 0.15) blocked.add(e.id);
+  return { d: { P, nodes, edges, spaces, hoods }, blocked };
+}
+/** Every route a player could draw, by plain recursion (independent of candidateRoutes). */
+function allDrawable(d, blocked, h) {
+  const ent = entryMap(d), out = [];
+  const go = (path) => {
+    const u = path[path.length - 1];
+    if (path.length > 1 && ent.has(u)) { out.push({ hood: h, space: ent.get(u), nodes: path.slice() }); return; }
+    for (const e of d.edges) {
+      if (blocked.has(e.id)) continue;
+      const v = e.a === u ? e.b : e.b === u ? e.a : -1;
+      if (v >= 0 && !path.includes(v)) go([...path, v]);
+    }
+  };
+  go([d.hoods[h].node]);
+  return out;
+}
+test('ideal routes: on small graphs the search is the brute-force optimum over every drawable plan', () => {
+  let checked = 0;
+  for (let s = 1; s <= 100; s++) {
+    const { d, blocked } = tinyDistrict(s);
+    // the ideal gives every neighbourhood that can reach open space a route
+    const lists = d.hoods.map((h) => { const l = allDrawable(d, blocked, h.id); return l.length ? l : [null]; });
+    let best = null;
+    for (const a of lists[0]) for (const b of lists[1]) {
+      const routes = [a, b], rs = routes.filter(Boolean);
+      const p = { routes, res: simulate(d, blocked, rs), n: rs.length, len: rs.reduce((x, r) => x + r.nodes.length - 1, 0) };
+      if (planBetter(p, best)) best = p;
+    }
+    const id = idealRoutes(d, { blocked }, [], { slack: 99 });
+    assert.equal(id.res.evac, best.res.evac, `seed ${s}: people safe`);
+    assert.equal(id.res.t, best.res.t, `seed ${s}: time`);
+    assert.equal(id.len, best.len, `seed ${s}: length`);
+    id.routes.forEach((r) => r && assert.ok(routeValid(d, blocked, r), 'every ideal route is drawable'));
+    checked++;
+  }
+  assert.equal(checked, 100);
+});
+test('ideal routes: never worse than the player in the same flow sim (random plans, 60 districts)', () => {
+  const r = mulberry32(99);
+  for (const s of SEEDS) {
+    const d = generate(s), o = hazardOutcome(d, new Set(), s % 3 ? 'quake' : 'flood');
+    const player = d.hoods.map((h) => { const c = candidateRoutes(d, o.blocked, h.id, { slack: 6 }); return r() < 0.15 || !c.length ? null : c[Math.floor(r() * c.length)]; });
+    const mine = simulate(d, o.blocked, player.filter(Boolean));
+    const id = idealRoutes(d, o, player);
+    assert.ok(id.res.evac >= mine.evac, `seed ${s}: ideal ${id.res.evac} < player ${mine.evac}`);
+    assert.equal(id.res.evac, simulate(d, o.blocked, id.routes.filter(Boolean)).evac, 'the ideal result is the sim of the ideal routes');
+    id.routes.forEach((rt, h) => { if (rt) { assert.ok(routeValid(d, o.blocked, rt)); assert.equal(rt.hood, h); } });
+    assert.deepEqual(idealRoutes(d, o, player), id, 'deterministic');
+  }
+});
+test('route debrief: the pointer is the first corner where the routes part, with a cue', () => {
+  let seen = new Set();
+  for (const s of SEEDS) {
+    const d = generate(s), g = new Game(s);
+    g.apply([EV.END_SPOT, 1]); g.apply([EV.ACK, 2]); g.apply([EV.QUAKE, 3]);
+    d.hoods.forEach((h, i) => { const c = candidateRoutes(g.d, g.outcome.blocked, h.id); const rt = c[(s + i) % Math.max(1, c.length)]; if (rt && (s + i) % 5) g.apply([EV.ROUTE, 4, h.id, rt.space, rt.nodes.length, ...rt.nodes]); });
+    g.apply([EV.EVAC, 5]);
+    const m = routeDebrief(g);
+    assert.ok(m.ideal >= m.you);
+    for (const x of m.hoods) {
+      seen.add(x.cue);
+      assert.ok(CUE[x.cue]);
+      if (!x.mine) { assert.equal(x.cue, 'start'); assert.equal(x.at, g.d.hoods[x.hood].node); continue; }
+      if (x.cue === 'ideal' || x.cue === 'good') { assert.equal(x.at, -1); continue; }
+      // the routes agree up to the pointer and part right after it
+      assert.deepEqual(x.mine.nodes.slice(0, x.k), x.best.nodes.slice(0, x.k));
+      assert.equal(x.at, x.mine.nodes[x.k - 1]);
+      assert.notEqual(x.mine.nodes[x.k], x.best.nodes[x.k]);
+    }
+  }
+  for (const c of ['start', 'turn', 'ideal']) assert.ok(seen.has(c), 'exercised cue ' + c);
+  assert.ok(seen.has('narrow') || seen.has('full'), 'a reason cue is exercised');
+});
+test('route try-again: scored in the same sim, logged, never changes the evacuation result; replays', () => {
+  const g = new Game(777);
+  g.apply([EV.END_SPOT, 1]); g.apply([EV.ACK, 2]); g.apply([EV.QUAKE, 3]);
+  const c = candidateRoutes(g.d, g.outcome.blocked, 0);
+  const worst = c[c.length - 1];
+  g.apply([EV.ROUTE, 4, 0, worst.space, worst.nodes.length, ...worst.nodes]);
+  assert.equal(g.apply([EV.ROUTE_TRY, 5, 0, worst.space, worst.nodes.length, ...worst.nodes]), null, 'no tries before Evacuate');
+  g.apply([EV.EVAC, 6]);
+  const before = JSON.stringify(g.evac), m = routeDebrief(g), ideal = m.hoods[0].best;
+  const tr = g.apply([EV.ROUTE_TRY, 7, 0, ideal.space, ideal.nodes.length, ...ideal.nodes]);
+  assert.ok(tr && tr.evac === m.ideal, 'the ideal route, with the ideal elsewhere, is the ideal total');
+  assert.equal(JSON.stringify(g.evac), before, 'evacuation result unchanged');
+  const m2 = routeDebrief(g);
+  assert.equal(m2.hoods[0].tries, 1); assert.ok(m2.hoods[0].tryIdeal);
+  assert.equal(g.apply([EV.ROUTE_TRY, 8, 0, 0, 2, 0, 15]), null, 'an undrawable route is refused');
+  g.apply([EV.DEBRIEF, 9, 1, 0]);
+  const r = replay(g.bytes());
+  assert.deepEqual(r.summary(), g.summary());
+  assert.equal(r.summary().tries.length, 1);
+});
+test('dispatch debrief: lists exactly the misplaced tokens; fixing them reaches the optimum', () => {
+  const r = mulberry32(7);
+  for (const s of SEEDS) {
+    const d = generate(s), o = hazardOutcome(d, new Set(), 'quake'), sc = scenario(d, o.blocked);
+    const assign = sc.tokens.map(() => -1);
+    for (const t of sc.tokens) { const a = Math.floor(r() * (sc.dests.length + 1)) - 1; if (a < 0 || canPlace(sc, assign, t.id, a).ok) assign[t.id] = a; }
+    const plain = solve(sc), near = solve(sc, assign);
+    assert.equal(near.score, plain.score, 'the preferred optimum is still optimal');
+    assert.equal(evaluate(sc, near.assign).score, plain.score);
+    const g = { sc, assign, triage: evaluate(sc, assign), best: near };
+    const m = triageDebrief(g);
+    const diff = sc.tokens.filter((t) => assign[t.id] !== near.assign[t.id]).map((t) => t.id);
+    assert.deepEqual(m.moves.map((x) => x.tok), diff, 'exactly the tokens that differ');
+    const fixed = assign.slice(); for (const x of m.moves) fixed[x.tok] = x.to;
+    assert.equal(evaluate(sc, fixed).score, m.best, 'moving them gives the best score');
+    const dPlain = sc.tokens.filter((t) => assign[t.id] !== plain.assign[t.id]).length;
+    assert.ok(m.moves.length <= dPlain, 'the nearest optimum moves no more than an arbitrary one');
+    if (m.you === m.best) assert.ok(m.moves.length === 0 || m.moves.every((x) => x.pts === 0 || x.why !== 'ok'));
+    for (const x of m.moves) assert.ok(['stayed', 'late', 'no-power', 'no-water', 'full', 'cut', 'accepts', 'unneeded', 'bed', 'better'].includes(x.why), x.why);
+  }
+});
+test('dispatch try-again: REDO reopens triage, the first score is kept, attempts are logged and replay', () => {
+  const g = playRandom(11);
+  assert.equal(g.stage, 'done');
+  const first = g.triage.score;
+  assert.ok(g.apply([EV.REDO, 9000]));
+  assert.equal(g.stage, 'triage');
+  for (const [i, a] of g.best.assign.entries()) g.apply([EV.ASSIGN, 9001, i, a + 1]);
+  g.apply([EV.DISPATCH, 9002]);
+  assert.equal(g.triage.score, g.best.score);
+  const s = g.summary();
+  assert.deepEqual(s.triage.attempts, [first, g.best.score]);
+  assert.equal(s.triage.first, first);
+  assert.equal(triageDebrief(g).moves.length, 0, 'a perfect retry has nothing to move');
+  assert.deepEqual(replay(g.bytes()).summary(), s);
+});
+
+/** Drive a whole round through "show me": EXTEND 3, then HINT and a tap at showCam for each target. */
+function showMeRound(g, skill, t, aspect) {
+  const cfg = nextRoundConfig(skill, roundSeed(g.seed, g.rounds.length));
+  const R = g.apply([EV.ROUND, t, ...roundBytes(cfg, skill)]);
+  if (!R) return null;
+  assert.ok(g.apply([EV.EXTEND, t + 450, 3]));
+  for (const fid of R.targets) {
+    if (g.found.has(fid)) continue;
+    assert.ok(g.apply([EV.HINT, t + 451, fid, 3]));
+    const f = g.d.features[fid], q = quantCam(showCam(g.d, fid, aspect), aspect), { cam, aspect: a } = dequantCam(q);
+    const [u, v] = project(basis(cam), a, f.x, f.y, f.z);
+    const l = g.apply([EV.LABEL, t + 460, f.cls, ...quantTap(u, v), ...q]);
+    assert.equal(l.result, 'hit', `fid ${fid} tappable from showCam`);
+    assert.equal(l.mode, 3);
+  }
+  assert.equal(R.why, 'complete');
+  return R;
+}
+test('Spot: every round of 200 districts can reach 100% (show me: each target tappable from its camera)', () => {
+  let rounds = 0;
+  for (let s = 0; s < 200; s++) {
+    const seed = (s * 2654435761 + 17) >>> 0, aspect = s % 2 ? 0.56 : 0.5;
+    // every feature, from the show-me camera, through the quantised log path
+    const d = generate(seed);
+    for (const f of d.features) {
+      const q = quantCam(showCam(d, f.id, aspect), aspect), { cam, aspect: a } = dequantCam(q);
+      const [u, v, z] = project(basis(cam), a, f.x, f.y, f.z);
+      assert.ok(z > 0 && u > 0.05 && u < 0.95 && v > 0.05 && v < 0.95, `seed ${seed} feature ${f.id} on screen`);
+      const [su, sv] = quantTap(u, v);
+      assert.equal(resolveTap(d, q, su, sv, f.cls, new Set()).fid, f.id, `seed ${seed} feature ${f.id} resolves`);
+    }
+    // and whole rounds, a novice's and the level-5 hunt, completed through the game
+    const g = new Game(seed);
+    let skill = newSkill(), t = 0;
+    for (let k = 0; k < 3; k++) { const R = showMeRound(g, skill, t, aspect); if (!R) break; rounds++; skill = updateSkill(skill, g.roundReport()); t += 600; }
+    const g5 = new Game(seed), R5 = showMeRound(g5, { v: 1, level: 5, intro: 31, rounds: 9, assist: 0, pace: 1, r: [120, 120, 120, 120, 120], n: [9, 9, 9, 9, 9] }, 0, aspect);
+    assert.equal(R5.targets.length, g5.d.features.length, 'level 5 is the full hunt');
+    assert.equal(g5.roundStats().found, g5.roundStats().total);
+    rounds++;
+  }
+  assert.ok(rounds >= 600, `${rounds} rounds completed`);
+});
+test('Spot: +30 s and practice finish the round too; their labels are marked; replay is exact', () => {
+  const g = new Game(tutorialSeed(4242));
+  const cfg = nextRoundConfig(newSkill(), roundSeed(g.seed, 0));
+  const R = g.apply([EV.ROUND, 0, ...roundBytes(cfg, newSkill())]);
+  assert.equal(g.apply([EV.EXTEND, 1, 4]), null, 'unknown mode refused');
+  assert.ok(g.apply([EV.EXTEND, 450, 1]));
+  const q = (fid) => { const f = g.d.features[fid], q6 = quantCam(showCam(g.d, fid, 0.5), 0.5), { cam, aspect } = dequantCam(q6); const [u, v] = project(basis(cam), aspect, f.x, f.y, f.z); return [f.cls, ...quantTap(u, v), ...q6]; };
+  const l1 = g.apply([EV.LABEL, 460, ...q(R.targets[0])]);
+  assert.equal(l1.mode, 1);
+  assert.ok(g.apply([EV.EXTEND, 760, 2]));
+  for (const fid of R.targets.slice(1)) assert.equal(g.apply([EV.LABEL, 800, ...q(fid)]).mode, 2);
+  assert.equal(R.why, 'complete');
+  assert.equal(g.apply([EV.EXTEND, 801, 1]), null, 'nothing to extend once complete');
+  const rep = g.roundReport();
+  assert.deepEqual(rep.ext, [1, 2]);
+  assert.deepEqual(rep.targets.map((x) => x.mode), [1, ...R.targets.slice(1).map(() => 2)]);
+  const coco = cocoExport(g);
+  assert.ok(coco.annotations.some((a) => a.assist === 'extra_time' && !a.practice));
+  assert.ok(coco.annotations.some((a) => a.assist === 'practice' && a.practice));
+  assert.deepEqual(replay(g.bytes()).summary(), g.summary());
+  assert.deepEqual(replay(g.bytes()).roundReport(), rep);
+});
+test('skill: finds after the timer are weaker evidence (in time > +30 s > practice; show me = a miss)', () => {
+  const base = { v: 1, level: 2, intro: (1 << 2) | (1 << 3), rounds: 3, assist: 0, pace: 1, r: [0, 0, 70, 70, 0], n: [6, 6, 6, 6, 6] };
+  const cfg = { n: 3, level: 2, cats: (1 << 2) | (1 << 3), news: 0, targets: 3, radius: 60, distract: 2, timer: 50, idle: 8, wrong: 2, hints: 2 };
+  const rep = (mode, at) => ({ cfg, dur: 500, why: 'complete', autoHints: 0, wrong: [], extra: [],
+    targets: [{ fid: 1, cls: 2, at: 60, hinted: false, mode: 0 }, { fid: 2, cls: 3, at: 120, hinted: false, mode: 0 }, { fid: 3, cls: 2, at, hinted: mode === 3, mode }] });
+  const inTime = updateSkill(base, rep(0, 200)).r[2];
+  const extra = updateSkill(base, rep(1, 520)).r[2];
+  const practice = updateSkill(base, rep(2, 900)).r[2];
+  const shown = updateSkill(base, rep(3, 900)).r[2];
+  const missed = updateSkill(base, { ...rep(0, -1), why: 'timeout' }).r[2];
+  assert.ok(inTime > extra && extra > shown, `in time ${inTime} > +30 s ${extra} > shown ${shown}`);
+  assert.ok(practice > shown, `practice ${practice} > shown ${shown}`);
+  assert.equal(shown, missed, 'show me rates exactly like a miss');
+  assert.ok(Math.abs(practice - base.r[2]) <= Math.abs(extra - base.r[2]) + 1, 'practice moves the rating least');
+  assert.deepEqual(EVIDENCE.slice(1).map((e) => e.shift), [1, 2, 0]);
+  // pace uses in-time finds only: a round finished in extra time is not "fast"
+  assert.notEqual(updateSkill(base, rep(1, 520)).pace, 2);
+});
+test('log v3: new events encode, decode and replay; v2 logs still decode', () => {
+  const ev = [[EV.EXTEND, 5, 2], [EV.ROUTE_TRY, 9, 1, 0, 3, 4, 5, 6], [EV.DEBRIEF, 10, 3, 2], [EV.REDO, 11]];
+  const { head, events } = decode(encode({ seed: 1, hazard: 'quake', skin: 0 }, ev));
+  assert.equal(head.ver, 3);
+  assert.deepEqual(events.map((e) => [...e]), ev);
+  const g = playRandom(6), b = g.bytes(); b[2] = 2;
+  assert.deepEqual(replay(b).summary(), g.summary());
+  assert.equal(new Game(1).apply([EV.DEBRIEF, 1, 0, 0]), null, 'no debrief before Evacuate');
 });

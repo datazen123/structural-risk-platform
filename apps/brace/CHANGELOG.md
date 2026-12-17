@@ -4,6 +4,42 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-17
+Owner playtest P032: "the dispatch and the route planning must also show the
+correct, ideal route ... pointing at what they should've done", and Spot gave
+no chance to reach 100%. Design: `docs/design-ideal-debrief.md`.
+### Added
+- Route debrief after Evacuate: the ideal plan (`idealRoutes()` in
+  `src/evac.js`, searched in the same flow sim; never worse than the player's,
+  the brute-force optimum on small graphs) drawn as a glowing animated ghost
+  over the player's routes; a pointing hand at the first corner where they
+  part, labelled Turn here / Narrow = slow / Space full / Start here; one card
+  per neighbourhood (You vs Ideal bars, everyone else on the ideal route) and
+  an overview; the camera frames each. Try again redraws a neighbourhood with
+  the hint (`ROUTE_TRY`, practice only); "✓ Ideal route!" when it matches.
+- Dispatch debrief after Dispatch: You → Best bar; one arrow per misplaced
+  group or truck, from its pin to a dashed slot at the right destination, with
+  the hand on the focused one and the reason as icons (⏱ late, ⚡/💧 ✕, no
+  bed, waited); You / ▶ Best flies the pins to the best plan; Try again
+  reopens the dispatch with the misplaced ones pulsing (`REDO`; first score
+  kept, attempts logged). `solve(sc, prefer)` returns the optimum nearest the
+  player's plan, so only what must move is shown.
+- Spot to 100%: when the timer ends or the player taps End round with targets
+  left, a card with a progress ring offers +30 s, Keep looking (untimed
+  practice), Show me (camera flies to each, hand + feature icon, the player
+  taps to confirm) and End round. 100% celebration with the ring. Finds after
+  the timer are weaker skill evidence (`EVIDENCE`), marked in the log (`mode`)
+  and the COCO export (`assist`, `practice`). `showCam()`; a unit test checks
+  every feature of 200 districts is tappable from it.
+- Pure `src/debrief.js` (`routeDebrief`, `triageDebrief`, `divergence`),
+  shared with HD; `deckVs`, `deckHand`, `deckRing` and their CSS in `deck.js`.
+- Log version 3: `ROUTE_TRY` (15), `DEBRIEF` (16), `REDO` (17), `EXTEND` (18);
+  versions 0–2 still decode; replay exact.
+### Changed
+- The evacuation and dispatch result sheets are replaced by the debriefs.
+- End round with targets left asks first (the four options).
+- The reveal `Deck` takes a renderer, so the route debrief reuses it.
+
 ## [0.3.0] — 2026-12-16 (merge `ca5aa12`)
 Owner playtest P031: the post-quake paragraph modal covered the map and did
 not show which buildings were at higher risk, or why.
