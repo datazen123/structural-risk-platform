@@ -9,7 +9,7 @@
 import { generate } from './district.js';
 import { resolveTap } from './cam.js';
 import { scoreAll, truth, changeEvent, hazardOutcome } from './risk.js';
-import { routeValid, simulate } from './evac.js';
+import { routeValid, simulate, idealRoutes } from './evac.js';
 import { scenario, canPlace, evaluate, solve } from './triage.js';
 import { EV, encode, decode } from './tele.js';
 import { planRound, fromRoundBytes, roundSeed, listOf } from './adapt.js';
@@ -37,6 +37,17 @@ export class Game {
     this.rounds = []; this.round = null;
     /** quake-reveal cards viewed, in order: { t, bid } (255: the held card) */
     this.views = [];
+    /** v0.4.0 debriefs (P032): practice redraws after Evacuate, dispatch attempts, debrief cards viewed */
+    /** @type {{t:number,hood:number,rt:import('./evac.js').Route,evac:number,hoodEvac:number}[]} */ this.tries = [];
+    /** @type {{t:number,score:number}[]} */ this.dispatches = [];
+    /** @type {{t:number,what:number,i:number}[]} */ this.debriefs = [];
+    this._ideal = null;
+  }
+  /** The ideal evacuation plan for this event, compared with the player's (computed once, after Evacuate). */
+  ideal() {
+    if (!this.evac) return null;
+    if (!this._ideal) this._ideal = idealRoutes(this.d, this.outcome, this.routes);
+    return this._ideal;
   }
   /** A round is open: started and not ended. */
   get inRound() { return !!this.round && this.round.end < 0; }
@@ -69,6 +80,7 @@ export class Game {
         if (R) {
           l.round = R.i;
           l.hinted = fid >= 0 && R.hints.some((h) => h.fid === fid);
+          if (R.mode) l.mode = R.mode;           // found after the timer: 1 extra time, 2 practice, 3 shown
           if (result === 'hit' && R.targets.every((x) => this.found.has(x))) { R.end = t; R.why = 'complete'; l.done = true; }
         }
         this.labels.push(l);
@@ -80,7 +92,7 @@ export class Game {
         if (cfg.level < 1 || cfg.level > 5 || !cfg.cats) return null;
         const plan = planRound(d, cfg, this.found, roundSeed(this.seed, this.rounds.length));
         if (!plan) return null;
-        this.round = { i: this.rounds.length, t0: t, end: -1, why: '', cfg, skill, ...plan, hints: [] };
+        this.round = { i: this.rounds.length, t0: t, end: -1, why: '', cfg, skill, ...plan, hints: [], ext: [], mode: 0 };
         this.rounds.push(this.round);
         return this.round;
       }
@@ -90,6 +102,15 @@ export class Game {
         const h = { fid, t, why: ev[3] };
         R.hints.push(h);
         return h;
+      }
+      case EV.EXTEND: {
+        // P032: the timer ran out (or the player asked to stop) with targets left;
+        // the round goes on: 1 +30 s, 2 untimed practice, 3 "show me" (then HINT why 3, one by one)
+        const mode = ev[2], R = this.round;
+        if (this.stage !== 'spot' || !this.inRound || mode < 1 || mode > 3 || R.targets.every((x) => this.found.has(x))) return null;
+        R.ext.push({ t, mode });
+        R.mode = Math.max(R.mode, mode);
+        return { mode };
       }
       case EV.END_ROUND:
         if (this.stage !== 'spot' || !this.inRound) return null;
@@ -151,6 +172,30 @@ export class Game {
         this.sc = scenario(d, this.outcome.blocked);
         this.assign = this.sc.tokens.map(() => -1);
         return this.evac;
+      case EV.ROUTE_TRY: {
+        // a practice redraw of one neighbourhood after the debrief: scored against
+        // the other routes as drawn, recorded, and never changes the evacuation result
+        if (this.stage !== 'triage' && this.stage !== 'done') return null;
+        const [, , hood, space, n, ...nodes] = ev;
+        const rt = { hood, space, nodes: nodes.slice(0, n) };
+        if (!d.hoods[hood] || !routeValid(d, this.outcome.blocked, rt)) return null;
+        const plan = this.routes.slice(); plan[hood] = rt;
+        const res = simulate(d, this.outcome.blocked, plan.filter(Boolean));
+        const tr = { t, hood, rt, evac: res.evac, hoodEvac: res.perHood[hood] };
+        this.tries.push(tr);
+        return tr;
+      }
+      case EV.DEBRIEF: {
+        const what = ev[2], i = ev[3];
+        if (what > 4 || (what <= 1 && !this.evac) || (what >= 2 && !this.triage)) return null;
+        const v = { t, what, i };
+        this.debriefs.push(v);
+        return v;
+      }
+      case EV.REDO:
+        if (this.stage !== 'done') return null;
+        this.stage = 'triage';
+        return { stage: 'triage' };
       case EV.ASSIGN: {
         if (this.stage !== 'triage') return null;
         const tok = ev[2], dest = ev[3] - 1;
@@ -164,7 +209,9 @@ export class Game {
       case EV.DISPATCH:
         if (this.stage !== 'triage') return null;
         this.triage = evaluate(this.sc, this.assign);
-        this.best = solve(this.sc);
+        // the optimum closest to what the player did, so the debrief moves only what must move
+        this.best = solve(this.sc, this.assign);
+        this.dispatches.push({ t, score: this.triage.score });
         this.stage = 'done';
         return this.triage;
     }
@@ -184,12 +231,15 @@ export class Game {
     if (!R) return null;
     const L = this.labels.filter((l) => l.round === i);
     const hitAt = new Map(L.filter((l) => l.result === 'hit').map((l) => [l.fid, l.t - R.t0]));
+    const modeOf = new Map(L.filter((l) => l.result === 'hit').map((l) => [l.fid, l.mode | 0]));
     const tset = new Set(R.targets);
     return { i, cfg: R.cfg, skill: R.skill, why: R.why, dur: (R.end < 0 ? R.t0 : R.end) - R.t0,
       autoHints: R.hints.filter((h) => h.why > 0).length,
-      targets: R.targets.map((fid) => ({ fid, cls: this.d.features[fid].cls, at: hitAt.has(fid) ? hitAt.get(fid) : -1, hinted: R.hints.some((h) => h.fid === fid) })),
-      extra: L.filter((l) => l.result === 'hit' && !tset.has(l.fid)).map((l) => ({ cls: l.cls, at: l.t - R.t0 })),
-      wrong: L.filter((l) => l.result === 'wrong' || l.result === 'none').map((l) => ({ cls: l.cls, at: l.t - R.t0 })) };
+      targets: R.targets.map((fid) => ({ fid, cls: this.d.features[fid].cls, at: hitAt.has(fid) ? hitAt.get(fid) : -1, hinted: R.hints.some((h) => h.fid === fid), mode: modeOf.get(fid) | 0 })),
+      extra: L.filter((l) => l.result === 'hit' && !tset.has(l.fid)).map((l) => ({ cls: l.cls, at: l.t - R.t0, mode: l.mode | 0 })),
+      // wrong taps in untimed practice or while being shown are not held against the player
+      wrong: L.filter((l) => (l.result === 'wrong' || l.result === 'none') && (l.mode | 0) < 2).map((l) => ({ cls: l.cls, at: l.t - R.t0 })),
+      ext: R.ext.map((e) => e.mode) };
   }
   /** What the current (or last) Spot round asks for, in the shape the HD
    *  client's seam expects (apps/brace-hd/src/main.js spotRoundConfig): the
@@ -218,13 +268,15 @@ export class Game {
   summary() {
     const s = this.spotStats();
     const out = { seed: this.seed, hazard: this.hazard, stage: this.stage, spot: s,
-      rounds: this.rounds.map((R) => ({ level: R.cfg.level, cats: R.cfg.cats, targets: R.targets, why: R.why, hints: R.hints.length })),
+      rounds: this.rounds.map((R) => ({ level: R.cfg.level, cats: R.cfg.cats, targets: R.targets, why: R.why, hints: R.hints.length, ...(R.ext.length ? { ext: R.ext.map((e) => e.mode) } : {}) })),
       braced: [...this.braced].sort((a, b) => a - b), events: this.log.length };
     if (this.views.length) out.views = this.views.map((v) => v.bid);
     if (this.outcome) out.hazardResult = { collapsed: [...this.outcome.collapsed].sort((a, b) => a - b),
       blocked: [...this.outcome.blocked].sort((a, b) => a - b) };
     if (this.evac) out.evac = this.evac;
-    if (this.triage) out.triage = { score: this.triage.score, best: this.best.score };
+    if (this.triage) out.triage = { score: this.triage.score, best: this.best.score, ...(this.dispatches.length > 1 ? { first: this.dispatches[0].score, attempts: this.dispatches.map((x) => x.score) } : {}) };
+    if (this.tries.length) out.tries = this.tries.map((x) => ({ hood: x.hood, evac: x.evac, hoodEvac: x.hoodEvac }));
+    if (this.debriefs.length) out.debriefs = this.debriefs.length;
     return out;
   }
   bytes() { return encode({ seed: this.seed, hazard: this.hazard, skin: this.skin }, this.log); }

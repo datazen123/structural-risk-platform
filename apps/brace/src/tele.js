@@ -11,14 +11,18 @@ import { generate, CLS } from './district.js';
 import { dequantCam, basis, project } from './cam.js';
 import { CLASSES, NAME } from './config.js';
 
-export const VER = 2;            // 1: adds ROUND, HINT, END_ROUND (v0.2.0); 2: adds REVEAL (v0.3.0). Older logs still decode
+export const VER = 3;            // 1: adds ROUND, HINT, END_ROUND (v0.2.0); 2: adds REVEAL (v0.3.0); 3: adds ROUTE_TRY, DEBRIEF, REDO, EXTEND (v0.4.0). Older logs still decode
 export const EV = { LABEL: 1, END_SPOT: 2, ACK: 3, BRACE: 4, QUAKE: 5, ROUTE: 6, CLEAR: 7, EVAC: 8, ASSIGN: 9, DISPATCH: 10,
-  ROUND: 11, HINT: 12, END_ROUND: 13, REVEAL: 14 };
+  ROUND: 11, HINT: 12, END_ROUND: 13, REVEAL: 14, ROUTE_TRY: 15, DEBRIEF: 16, REDO: 17, EXTEND: 18 };
 /** Fixed payload length by kind; ROUTE is variable (hood, space, n, nodes...). */
 //  11 ROUND = round config (11 bytes) + skill snapshot (15 bytes), see adapt.js
 //  12 HINT = fid, why (0 flash for a new type, 1 idle, 2 wrong taps); 13 END_ROUND = why (1 timeout, 2 player)
 //  14 REVEAL = bid (254: the overview card, 255: the braced-and-held card): the player viewed that quake-reveal card (no state change)
-const LEN = { 1: 9, 2: 0, 3: 0, 4: 1, 5: 0, 7: 1, 8: 0, 9: 2, 10: 0, 11: 26, 12: 2, 13: 1, 14: 1 };
+//  15 ROUTE_TRY = hood, space, n, node*n (variable, like ROUTE): a practice redraw after the route debrief; never changes the score
+//  16 DEBRIEF = what (0 route overview, 1 route card, 2 dispatch overview, 3 dispatch card, 4 "show best" replay), index: a debrief card viewed
+//  17 REDO = re-open the dispatch to try again with hints (the first dispatch's score stands)
+//  18 EXTEND = mode (1 +30 s, 2 keep looking: untimed practice, 3 show me): the Spot round goes on past its timer
+const LEN = { 1: 9, 2: 0, 3: 0, 4: 1, 5: 0, 7: 1, 8: 0, 9: 2, 10: 0, 11: 26, 12: 2, 13: 1, 14: 1, 16: 2, 17: 0, 18: 1 };
 
 /** @param {{seed:number,hazard:string,skin:number}} h @param {number[][]} events */
 export function encode(h, events) {
@@ -42,7 +46,7 @@ export function decode(b) {
     const k = b[i], t = b[i + 1] | (b[i + 2] << 8);
     i += 3;
     let n = LEN[k];
-    if (k === EV.ROUTE) n = 3 + b[i + 2];
+    if (k === EV.ROUTE || k === EV.ROUTE_TRY) n = 3 + b[i + 2];
     if (n == null) throw new Error('bad event ' + k);
     events.push([k, t, ...b.subarray(i, i + n)]);
     i += n;
@@ -78,6 +82,8 @@ export function cocoExport(g) {
       point: [Math.round((l.su / 255) * W), Math.round((l.sv / 255) * H)],
       t_s: l.t / 10, building_id: l.bid, result: l.result, synthetic: true,
       hinted: !!l.hinted };   // the game showed this feature first: weight it lower as training signal
+    // found after the round's timer (P032): extra time, untimed practice, or a "show me" reveal
+    if (l.mode) { ann.assist = ['', 'extra_time', 'practice', 'shown'][l.mode]; ann.practice = l.mode >= 2; }
     if (l.fid >= 0) {
       const f = d.features[l.fid], B = basis(cam);
       const xs = [], ys = [];

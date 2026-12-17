@@ -10,7 +10,7 @@
 // event log (EV.ROUND), so a session replays exactly and every adaptation
 // decision can be re-derived offline. Design: apps/brace/docs/design-onboarding-dda.md
 import { generate, hash } from './district.js';
-import { basis, project, NEAR } from './cam.js';
+import { basis, project, NEAR, clampView } from './cam.js';
 
 /** Order risk types are taught in: clearest first (see the design doc).
  *  2 soft storey, 3 parapet/sign, 0 roof mass, 1 added storey, 4 pounding. */
@@ -153,6 +153,16 @@ export function frameCam(focus, aspect, pitch = 0.95, margin = 0.06) {
   return { tx, ty, yaw, pitch, dist: hi };
 }
 
+/** "Show me" (P032): a camera that looks straight at one feature from its
+ *  building's street front (a soft storey reads only from the open side), close
+ *  enough to tap it. Both clients fly here; a unit test checks every feature of
+ *  200 districts is tappable from it, so every round can reach 100%. */
+export function showCam(d, fid, aspect) {
+  const f = d.features[fid], b = d.buildings[f.bid];
+  const yaw = b.front === 'n' ? Math.round((Math.PI + 0.3) * 1000) / 1000 : 0.3;
+  return clampView(frameCam({ tx: f.x, ty: f.y, yaw, R: 26 }, aspect, f.cls === 2 ? 0.74 : 0.9));
+}
+
 /** Per-round seed, so planning tie-breaks differ round to round but replay exactly. */
 export const roundSeed = (seed, i) => hash(seed >>> 0, 1000 + i);
 
@@ -177,6 +187,19 @@ export function tutorialSeed(seed) {
  *   targets:{fid:number,cls:number,at:number,hinted:boolean}[],
  *   extra:{cls:number,at:number}[], wrong:{cls:number,at:number}[]}} RoundReport
  */
+/**
+ * How much a find made after the round's timer tells the skill model (P032),
+ * by EXTEND mode: score is the Elo outcome (0..100), shift halves the step size
+ * per unit (1 = half weight, 2 = quarter). An in-time unaided find scores
+ * findScore(gap) at full weight; a hinted in-time find 60 at half weight; a
+ * target never found 0 at full weight.
+ *   1 extra 30 s:   45 at half weight    (found, but needed more time)
+ *   2 keep looking: 40 at quarter weight (untimed practice: barely evidence)
+ *   3 show me:       0 at full weight    (the game found it: the miss it was)
+ * So a round finished with help never rates higher than finishing it alone,
+ * and "show me" never rates higher than letting the timer run out.
+ */
+export const EVIDENCE = [null, { score: 45, shift: 1 }, { score: 40, shift: 2 }, { score: 0, shift: 0 }];
 /** Outcome 0..100 for an unaided find after `gap` deciseconds of search. */
 export const findScore = (gap) => lim(100 - Math.trunc(((gap - 40) * 50) / 160), 50, 100);
 
@@ -191,26 +214,32 @@ export function updateSkill(s, rep) {
     o.r[c] = Math.max(50, meanBefore - 16);      // some transfer from the other types
   }
   const D = roundDifficulty(cfg.level);
-  const see = (c, score, half) => {
+  // shift: 0 full weight, 1 half, 2 quarter
+  const see = (c, score, shift) => {
     const E = lim(50 + ((o.r[c] - D) >> 1), 5, 95);
     let K = o.n[c] < 4 ? 40 : 24;
-    if (half) K >>= 1;
+    K >>= shift;
     o.r[c] = lim(o.r[c] + Math.trunc((K * (score - E)) / 100), 0, 255);
     o.n[c] = Math.min(255, o.n[c] + 1);
   };
-  // finds in time order; each find's search time is the gap since the previous one
+  // finds in time order; each find's search time is the gap since the previous one.
+  // Finds after the round's timer (P032) are weaker evidence (EVIDENCE, documented
+  // in docs/design-onboarding-dda.md): extra time and practice count a little, at
+  // reduced weight; a find the game showed counts as the miss it was.
   const finds = [...rep.targets.filter((x) => x.at >= 0), ...rep.extra.map((x) => ({ ...x, hinted: false, fid: -1 }))]
     .sort((a, b) => a.at - b.at || a.cls - b.cls);
   let prev = 0, gaps = 0, unaided = 0, hinted = 0;
   for (const f of finds) {
     const gap = f.at - prev; prev = f.at;
-    if (f.hinted) { hinted++; see(f.cls, 60, true); continue; }   // shown first: weak, half-weight evidence
+    const m = f.mode | 0;
+    if (m) { const E = EVIDENCE[m]; see(f.cls, E.score, E.shift); continue; }
+    if (f.hinted) { hinted++; see(f.cls, 60, 1); continue; }   // shown first: weak, half-weight evidence
     unaided++; gaps += gap;
-    see(f.cls, findScore(gap), false);
+    see(f.cls, findScore(gap), 0);
   }
-  for (const t of rep.targets) if (t.at < 0) see(t.cls, 0, false);          // misses
-  for (const w of rep.wrong) see(w.cls, 0, true);                           // wrong taps
-  const nT = rep.targets.length, foundT = rep.targets.filter((x) => x.at >= 0).length;
+  for (const t of rep.targets) if (t.at < 0) see(t.cls, 0, 0);          // misses
+  for (const w of rep.wrong) see(w.cls, 0, 1);                           // wrong taps
+  const nT = rep.targets.length, foundT = rep.targets.filter((x) => x.at >= 0 && !(x.mode | 0)).length;
   const fast = foundT === nT && rep.autoHints === 0 && rep.wrong.length === 0 && unaided > 0 && gaps <= 50 * unaided;
   const fine = unaided * 6 + hinted * 3 >= nT * 4 && rep.wrong.length <= nT;
   o.pace = fast ? 2 : fine ? 1 : 0;
